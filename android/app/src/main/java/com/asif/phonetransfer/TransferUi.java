@@ -18,6 +18,7 @@ import android.widget.LinearLayout;
 public final class TransferUi {
     private final Activity activity;
     private final Ui.ProgressSheet sheet;
+    private final FrameLayout frame;
     private final LinearLayout floatingPill;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean sheetVisible = false;
@@ -27,6 +28,7 @@ public final class TransferUi {
 
     public TransferUi(Activity activity, FrameLayout frame) {
         this.activity = activity;
+        this.frame = frame;
         sheet = new Ui.ProgressSheet(activity, new Ui.ProgressSheet.Callbacks() {
             @Override public void onPauseToggle() {
                 boolean nowPaused = !TransferService.isPaused();
@@ -73,7 +75,10 @@ public final class TransferUi {
         sheet.animate().cancel();
         sheet.setVisibility(View.VISIBLE);
         hidePill();
-        if (!wasVisible) Ui.slideUpIn(sheet, 56, 300); // sheet slides up + fades
+        if (!wasVisible) {
+            Ui.slideUpIn(sheet, 56, 280); // sheet slides up + fades
+            recedeStack(true);
+        }
         TransferJob.Progress p = TransferService.lastProgress();
         if (p != null && !settledCancelled) {
             sheet.update(p, TransferService.queuedCount());
@@ -83,10 +88,37 @@ public final class TransferUi {
     public void hideSheet() {
         if (!sheetVisible && sheet.getVisibility() != View.VISIBLE) return;
         sheetVisible = false;
+        recedeStack(false);
         // Slide down + fade, then GONE. Input on the screen behind stays live.
         Ui.slideDownOut(sheet, 56, 240, () -> {
             if (!sheetVisible) sheet.setVisibility(View.GONE);
         });
+    }
+
+    /** Stack recede: everything behind the progress sheet scales
+     *  back a touch + dims; restored when the sheet leaves. */
+    private void recedeStack(boolean recede) {
+        long d = Ui.dur(activity, recede ? 260 : 240);
+        for (int i = 0; i < frame.getChildCount(); i++) {
+            View v = frame.getChildAt(i);
+            if (v == sheet || v == floatingPill) continue;
+            v.animate().cancel();
+            if (d == 0) {
+                v.setScaleX(1f); v.setScaleY(1f); v.setAlpha(1f);
+                continue;
+            }
+            if (v.getWidth() > 0) {
+                v.setPivotX(v.getWidth() / 2f);
+                v.setPivotY(v.getHeight() / 2f);
+            }
+            v.animate().scaleX(recede ? 0.965f : 1f)
+                    .scaleY(recede ? 0.965f : 1f)
+                    .alpha(recede ? 0.78f : 1f)
+                    .setDuration(d)
+                    .setInterpolator(
+                            new android.view.animation.DecelerateInterpolator())
+                    .start();
+        }
     }
 
     private void hidePill() {

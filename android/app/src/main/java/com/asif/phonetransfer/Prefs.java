@@ -136,6 +136,17 @@ public final class Prefs {
         } catch (Throwable ignored) {}
     }
 
+    /** Fake glass on floating surfaces. Default OFF (Asif,
+     *  2027-01-02): flat black unless he turns glass on in Settings. */
+    public boolean glassEnabled() {
+        return getBoolean("glassEnabled", false);
+    }
+    public void setGlassEnabled(boolean on) {
+        try {
+            if (sp != null) sp.edit().putBoolean("glassEnabled", on).commit();
+        } catch (Throwable ignored) {}
+    }
+
     /** Auto-update check (GitHub Releases). Default ON; the user
      *  still confirms download + install, nothing is silent. */
     public boolean autoUpdate() {

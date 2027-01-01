@@ -28,6 +28,7 @@ public final class SettingsActivity extends Activity {
     private TextView destValue;
     private LinearLayout videoToggle;
     private LinearLayout autoUpdateToggle;
+    private LinearLayout glassToggle;
     private TextView updateValue;
     private boolean checkingUpdate = false;
     private LinearLayout disconnectRow;
@@ -83,6 +84,23 @@ public final class SettingsActivity extends Activity {
         });
         root.addView(videoRow, cardLp(12));
 
+        // ---- Glass ---------------------------------------------------------
+        // Default OFF: flat black. ON: corrected glass on floating
+        // surfaces only. Applies immediately, app-wide (Ui.refreshGlass
+        // here + onResume refresh on every other screen).
+        LinearLayout glassRow = cardRow(Icons.Kind.IMAGE, Ui.TEXT,
+                "Glass", null, false);
+        glassToggle = Ui.topPill(this, null, "Off", false);
+        glassRow.addView(glassToggle);
+        glassRow.setContentDescription(
+                "Glass. Floating pills and sheets. Tap to switch on or off.");
+        glassRow.setOnClickListener(v -> {
+            Ui.setGlassEnabled(this, !prefs.glassEnabled());
+            updateGlass();
+            Ui.tick(glassToggle);
+        });
+        root.addView(glassRow, cardLp(12));
+
         // ---- Updates (GitHub Releases) -----------------------------------
         LinearLayout autoRow = cardRow(Icons.Kind.REFRESH, Ui.TEXT,
                 "Auto-update", null, false);
@@ -121,6 +139,7 @@ public final class SettingsActivity extends Activity {
         setContentView(frame);
         updateDest();
         updateVideo();
+        updateGlass();
         updateAutoUpdate();
         updateDisconnect();
         if (prefs.autoUpdate()) checkForUpdates(false);
@@ -129,8 +148,10 @@ public final class SettingsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         UpdateChecker.resumePendingInstall(this);
+        Ui.refreshGlass(this);
         updateDest();
         updateVideo();
+        updateGlass();
         updateAutoUpdate();
         updateDisconnect();
     }
@@ -198,6 +219,10 @@ public final class SettingsActivity extends Activity {
     private void updateVideo() {
         boolean on = prefs.alwaysExternalVideo();
         Ui.setTopPillLabel(videoToggle, on ? "On" : "Off");
+    }
+
+    private void updateGlass() {
+        Ui.setTopPillLabel(glassToggle, prefs.glassEnabled() ? "On" : "Off");
     }
 
     private void updateAutoUpdate() {

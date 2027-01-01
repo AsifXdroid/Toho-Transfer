@@ -45,6 +45,8 @@ public final class MainActivity extends Activity implements TransferService.UiLi
     private TextView detailText;
     private LinearLayout heroCard;
     private LinearLayout getRow;
+    private View topRow;
+    private View statusRow;
     private LinearLayout homeSection;
     private LinearLayout pairSection;
     private final EditText[] codeBoxes = new EditText[8];
@@ -100,18 +102,23 @@ public final class MainActivity extends Activity implements TransferService.UiLi
             root.setOrientation(LinearLayout.VERTICAL);
             root.setBackgroundColor(android.graphics.Color.BLACK);
             root.setPadding(64, 96, 64, 64);
+            Ui.initFonts(this);
             TextView title = new TextView(this);
+            title.setTypeface(Ui.weight(Ui.W_SEMIBOLD));
             title.setText("Toho Transfer");
             title.setTextSize(28);
             title.setTextColor(android.graphics.Color.WHITE);
             root.addView(title);
             TextView note = new TextView(this);
+            note.setTypeface(Ui.weight(Ui.W_REGULAR));
             note.setText("Laptop check runs when you open Send or Get.");
             note.setTextSize(15);
             note.setTextColor(android.graphics.Color.rgb(154, 154, 154));
             note.setPadding(0, 24, 0, 48);
             root.addView(note);
             android.widget.Button send = new android.widget.Button(this);
+            send.setTypeface(Ui.weight(Ui.W_MEDIUM));
+            send.setAllCaps(false);
             send.setText("Send to Laptop");
             send.setOnClickListener(v -> {
                 connected = true;
@@ -119,6 +126,8 @@ public final class MainActivity extends Activity implements TransferService.UiLi
             });
             root.addView(send);
             android.widget.Button get = new android.widget.Button(this);
+            get.setTypeface(Ui.weight(Ui.W_MEDIUM));
+            get.setAllCaps(false);
             get.setText("Get from Laptop");
             get.setOnClickListener(v -> {
                 connected = true;
@@ -156,6 +165,7 @@ public final class MainActivity extends Activity implements TransferService.UiLi
         // Top row: small logo left, Settings pill right — clear, tappable,
         // minimal (folder choice etc. live in Settings now, Asif 2027-01-01).
         LinearLayout topRow = new LinearLayout(this);
+        this.topRow = topRow;
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
         topRow.addView(homeLogo, new LinearLayout.LayoutParams(
@@ -179,6 +189,7 @@ public final class MainActivity extends Activity implements TransferService.UiLi
         nameText = Ui.title(this, "Laptop", 28);
         root.addView(nameText);
         LinearLayout statusRow = new LinearLayout(this);
+        this.statusRow = statusRow;
         statusRow.setOrientation(LinearLayout.HORIZONTAL);
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusRow.setPadding(0, Ui.dp(this, 8), 0, 0);
@@ -577,6 +588,7 @@ public final class MainActivity extends Activity implements TransferService.UiLi
 
     @Override protected void onResume() {
         super.onResume();
+        Ui.refreshGlass(this);
         try {
             TransferService.setUiListener(this);
             updateSections();
@@ -670,6 +682,12 @@ public final class MainActivity extends Activity implements TransferService.UiLi
         }
         pairSection.setVisibility(paired ? View.GONE : View.VISIBLE);
         homeSection.setVisibility(paired ? View.VISIBLE : View.GONE);
+        // Pairing stays uncluttered (Asif screenshot): no Settings pill,
+        // laptop name or detail line competing with the code entry.
+        // Only the small found/searching status stays.
+        if (topRow != null) topRow.setVisibility(paired ? View.VISIBLE : View.GONE);
+        if (nameText != null) nameText.setVisibility(paired ? View.VISIBLE : View.GONE);
+        if (detailText != null) detailText.setVisibility(paired ? View.VISIBLE : View.GONE);
         updateContinue();
         updateDim();
     }
@@ -1044,17 +1062,14 @@ public final class MainActivity extends Activity implements TransferService.UiLi
         if (missing.isEmpty()) return;
         String[] toAsk = missing.toArray(new String[0]);
         if (!prefs.explainedPermissions()) {
-            Ui.resultSheet(this, "Two permissions, in plain words",
-                    "Photos and videos — so the app can show your album and send "
-                            + "what you pick. Nothing is sent unless you tap Send.\n\n"
-                            + "Notifications — so you can see progress even if you "
-                            + "leave the app.\n\n"
-                            + "The app only talks to your laptop on your own network. "
-                            + "No internet, no account.",
-                    null, "OK, ask me", () -> {
+            Ui.bulletSheet(this, "Two permissions", new String[]{
+                    "Photos & videos \u2014 show album, send your picks",
+                    "Notifications \u2014 show transfer progress",
+                    "Only your laptop. No account."},
+                    "Continue", () -> {
                         prefs.setExplainedPermissions();
                         requestPermissions(toAsk, REQ_PERMISSIONS);
-                    }, null);
+                    });
         } else {
             requestPermissions(toAsk, REQ_PERMISSIONS);
         }

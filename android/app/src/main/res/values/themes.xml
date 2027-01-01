@@ -10,7 +10,7 @@
         <item name="android:enforceStatusBarContrast">false</item>
         <item name="android:enforceNavigationBarContrast">false</item>
         <!-- App's own clean sans regardless of the phone font setting. -->
-        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:fontFamily">@font/toho</item>
     </style>
 
     <!-- Bottom sheets: slide up + dim fade (dim via FLAG_DIM_BEHIND). -->

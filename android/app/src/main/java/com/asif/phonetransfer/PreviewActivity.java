@@ -57,6 +57,8 @@ public final class PreviewActivity extends Activity {
     private String[] names = new String[0];
     private long[] sizes = new long[0];
     private int index;
+    private int initialIndex;
+    private boolean finishingShared;
     private String host;
     private int port;
 
@@ -79,16 +81,21 @@ public final class PreviewActivity extends Activity {
     private StreamProxy proxy;
     private MediaPlayer player;
     private SurfaceView surface;
+    private ImageView poster;
     private boolean surfaceReady;
     private boolean prepared;
     private boolean wantPlay = true;
     private boolean errorShown;
+    private boolean noAudioShown;
+    private android.media.AudioFocusRequest audioFocus;
     private int generation; // stale callbacks from a previous file die here
 
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService io = Executors.newFixedThreadPool(3); // current + neighbours in parallel, no serial black wait
     // Neighbour bitmaps preloaded so a swipe slide is never blank.
     private final java.util.Map<Integer, Bitmap> bitmapCache =
             new java.util.HashMap<>();
+    private final java.util.Map<Integer, Bitmap> thumbCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -119,8 +126,10 @@ public final class PreviewActivity extends Activity {
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(Ui.BG);
 
+        initialIndex = index;
         stage = new FrameLayout(this);
         stage.setBackgroundColor(Ui.BG);
+        Ui.prepareSharedPreview(this, stage);
         frame.addView(stage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -233,8 +242,7 @@ public final class PreviewActivity extends Activity {
         LinearLayout full = new LinearLayout(this);
         full.setOrientation(LinearLayout.HORIZONTAL);
         full.setGravity(Gravity.CENTER);
-        full.setBackground(Ui.buttonBackground(this, Ui.GLASS,
-                Ui.BUTTON_PRESSED_FILL, Ui.GLASS_BORDER, 999));
+        full.setBackground(Ui.glassButton(this, 999));
         full.setPadding(Ui.dp(this, 12), Ui.dp(this, 12),
                 Ui.dp(this, 12), Ui.dp(this, 12));
         full.setClickable(true);
@@ -267,7 +275,6 @@ public final class PreviewActivity extends Activity {
         videoHeight = 0;
         videoCurrent = HelperClient.isVideoName(currentName());
         titleText.setText(currentName());
-        showControls();
         String name = currentName();
         if (HelperClient.isImageName(name)) {
             controls.setVisibility(View.GONE);
@@ -299,47 +306,83 @@ public final class PreviewActivity extends Activity {
         };
     }
 
-    /** Neighbour page shown during the slide: preloaded bitmap if ready. */
+    /** Neighbour page shown during the slide: full bitmap if ready,
+     *  else the 1024px thumb, else a placeholder that fills in when
+     *  the thumb lands — never a plain black page sliding in. */
     private View neighbourView(int at) {
         FrameLayout page = new FrameLayout(this);
         page.setBackgroundColor(Ui.BG);
+        ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
         Bitmap bmp = bitmapCache.get(at);
-        if (bmp != null) {
-            ImageView img = new ImageView(this);
-            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            img.setImageBitmap(bmp);
-            page.addView(img, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
-        } else {
-            TextView note = Ui.text(this,
-                    at < names.length ? names[at] : "", 15.5f, Ui.MUTED,
-                    Ui.W_MEDIUM);
-            note.setGravity(Gravity.CENTER);
-            page.addView(note, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
+        if (bmp == null) bmp = thumbCache.get(at);
+        if (bmp != null) img.setImageBitmap(bmp);
+        page.addView(img, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        if (bmp == null) {
+            View icon = Icons.view(this, Icons.Kind.IMAGE, 40, Ui.MUTED);
+            page.addView(icon, new FrameLayout.LayoutParams(
+                    Ui.dp(this, 40), Ui.dp(this, 40), Gravity.CENTER));
+            io.execute(() -> {
+                Bitmap t = loadThumbBitmap(at);
+                if (t == null) return;
+                thumbCache.put(at, t);
+                main.post(() -> {
+                    if (img.getParent() != null && img.getDrawable() == null) {
+                        img.setImageBitmap(t);
+                        icon.setVisibility(View.GONE);
+                    }
+                });
+            });
         }
+        // No filename here: it doubled the title during the slide.
         return page;
     }
 
     private void preloadNeighbours() {
         final int at = index;
-        io.execute(() -> {
-            for (int d : new int[]{-1, 1}) {
-                int next = at + d;
-                if (next < 0 || next >= paths.length) continue;
-                if (bitmapCache.containsKey(next)) continue;
+        for (int d : new int[]{-1, 1}) {
+            int next = at + d;
+            if (next < 0 || next >= paths.length) continue;
+            if (bitmapCache.containsKey(next)) continue;
+            io.execute(() -> {
+                if (!thumbCache.containsKey(next)) {
+                    Bitmap t = loadThumbBitmap(next);
+                    if (t != null) thumbCache.put(next, t);
+                }
                 Bitmap bmp = loadBitmap(next);
                 if (bmp != null) {
                     main.post(() -> {
                         bitmapCache.put(next, bmp);
                         bitmapCache.keySet().removeIf(
                                 k -> Math.abs(k - index) > 1);
+                        thumbCache.keySet().removeIf(
+                                k -> Math.abs(k - index) > 1);
                     });
                 }
+            });
+        }
+    }
+
+    /** Fast first paint (Asif: low quality first is fine, original
+     *  within ~1s): 1024px helper thumb / cached video frame. */
+    private Bitmap loadThumbBitmap(int at) {
+        try {
+            String name = at < names.length ? names[at] : paths[at];
+            if (HelperClient.isVideoName(name)) {
+                HelperClient.RemoteFile rf = new HelperClient.RemoteFile();
+                rf.name = name; rf.path = paths[at]; rf.isVideo = true;
+                if (at < sizes.length) rf.size = sizes[at];
+                return VideoThumb.cached(this, rf);
             }
-        });
+            if (!HelperClient.isImageName(name)) return null;
+            byte[] thumb = client().thumbnail(paths[at], 1280);
+            return thumb == null ? null
+                    : BitmapFactory.decodeByteArray(thumb, 0, thumb.length);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Photo full-size decode, or helper thumbnail for other kinds. */
@@ -366,20 +409,58 @@ public final class PreviewActivity extends Activity {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
                 bounds.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
-                int target = Math.max(
+                // Original quality, sensibly capped: long edge at
+                // least 1920 / screen long edge, at most 2560 (zoom
+                // headroom without decoding 8000px into memory).
+                int target = Math.min(4096, Math.max(2560, 2 * Math.max(
                         getResources().getDisplayMetrics().widthPixels,
-                        getResources().getDisplayMetrics().heightPixels);
+                        getResources().getDisplayMetrics().heightPixels)));
                 BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 opts.inSampleSize = 1;
-                while (bounds.outWidth / (opts.inSampleSize * 2) >= target
-                        && bounds.outHeight / (opts.inSampleSize * 2) >= target) {
+                while (Math.max(bounds.outWidth, bounds.outHeight)
+                        / (opts.inSampleSize * 2) >= target) {
                     opts.inSampleSize *= 2;
                 }
-                return BitmapFactory.decodeByteArray(
+                Bitmap bmp = BitmapFactory.decodeByteArray(
                         bytes, 0, bytes.length, opts);
+                if (bmp == null) return null;
+                int longest = Math.max(bmp.getWidth(), bmp.getHeight());
+                if (longest > target * 5 / 4) { // keep sampled decode, no soft rescale
+                    float k = target / (float) longest;
+                    Bitmap scaled = Bitmap.createScaledBitmap(bmp,
+                            Math.max(1, Math.round(bmp.getWidth() * k)),
+                            Math.max(1, Math.round(bmp.getHeight() * k)),
+                            true);
+                    if (scaled != bmp) bmp.recycle();
+                    bmp = scaled;
+                }
+                return applyExif(bytes, bmp);
             }
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private static Bitmap applyExif(byte[] bytes, Bitmap bmp) {
+        try {
+            android.media.ExifInterface exif = new android.media.ExifInterface(
+                    new java.io.ByteArrayInputStream(bytes));
+            int o = exif.getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL);
+            int deg = o == android.media.ExifInterface.ORIENTATION_ROTATE_90 ? 90
+                    : o == android.media.ExifInterface.ORIENTATION_ROTATE_180 ? 180
+                    : o == android.media.ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
+            if (deg == 0) return bmp;
+            Matrix m = new Matrix();
+            m.postRotate(deg);
+            Bitmap rotated = Bitmap.createBitmap(
+                    bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+            if (rotated != bmp) bmp.recycle();
+            return rotated;
+        } catch (Exception e) {
+            return bmp;
         }
     }
 
@@ -414,6 +495,21 @@ public final class PreviewActivity extends Activity {
             FrameLayout videoPage = new FrameLayout(this);
             videoPage.setBackgroundColor(Ui.BG);
             videoPage.addView(surface, surfaceLp);
+            // Poster: the neighbour frame stays up until the video's
+            // first frame, so commit never flashes black/Loading.
+            Bitmap cachedPoster = bitmapCache.get(index);
+            if (cachedPoster != null) {
+                poster = new ImageView(this);
+                poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                poster.setBackgroundColor(Ui.BG);
+                poster.setImageBitmap(cachedPoster);
+                videoPage.addView(poster, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+                statusText.setVisibility(View.GONE);
+            } else {
+                poster = null;
+            }
             stage.addView(videoPage, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
@@ -475,6 +571,18 @@ public final class PreviewActivity extends Activity {
     private void startPlayer(String url, int gen) {
         try {
             player = new MediaPlayer();
+            PlayerAudio.configure(player);
+            audioFocus = PlayerAudio.requestFocus(this, focus -> {
+                if (focus == android.media.AudioManager.AUDIOFOCUS_LOSS
+                        || focus == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    if (player != null && prepared) {
+                        try {
+                            if (player.isPlaying()) player.pause();
+                            setPlayPill(false);
+                        } catch (IllegalStateException ignored) {}
+                    }
+                }
+            });
             player.setDataSource(url);
             if (surface != null && surfaceReady) {
                 player.setSurface(surface.getHolder().getSurface());
@@ -493,7 +601,9 @@ public final class PreviewActivity extends Activity {
                 videoWidth = mp.getVideoWidth();
                 videoHeight = mp.getVideoHeight();
                 fitSurface();
+                boolean hasAudio = PlayerAudio.ensureAudioTrack(mp);
                 if (wantPlay) mp.start();
+                if (!hasAudio && videoCurrent) showNoAudioSheet();
                 setPlayPill(wantPlay);
                 scheduleHideControls();
                 updateTime();
@@ -503,9 +613,19 @@ public final class PreviewActivity extends Activity {
                 if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
                     statusText.setText("Loading from laptop…");
                     statusText.setVisibility(View.VISIBLE);
+                } else if (what == MediaPlayer.MEDIA_INFO_AUDIO_NOT_PLAYING) {
+                    if (videoCurrent) showNoAudioSheet();
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END
                         || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     statusText.setVisibility(View.GONE);
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
+                            && poster != null) {
+                        final View p = poster;
+                        poster = null;
+                        p.animate().alpha(0f).setDuration(Ui.dur(this, 140))
+                                .withEndAction(() -> p.setVisibility(View.GONE))
+                                .start();
+                    }
                 }
                 return true;
             });
@@ -651,6 +771,8 @@ public final class PreviewActivity extends Activity {
             v.animate().cancel();
             if (visible) {
                 if (controls.getVisibility() == View.GONE && v == controls) continue;
+                // Already up (swipe commit): keep alpha, no re-fade flicker.
+                if (v.getVisibility() == View.VISIBLE && v.getAlpha() == 1f) continue;
                 v.setVisibility(View.VISIBLE);
                 v.animate().alpha(1f).setDuration(Ui.dur(this, 200)).start();
             } else {
@@ -718,25 +840,46 @@ public final class PreviewActivity extends Activity {
         image.onTap = this::toggleControls;
         stage.addView(image, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        Bitmap cached = bitmapCache.get(index);
+        final int at = index;
+        Bitmap cached = bitmapCache.get(at);
         if (cached != null) {
             statusText.setVisibility(View.GONE);
             image.setImageBitmap(cached);
             return;
         }
-        statusText.setText("Loading from laptop…");
-        statusText.setVisibility(View.VISIBLE);
-        final int at = index;
+        // Progressive (Asif): low quality instantly, original quality
+        // sharpens in place ~1s later, same view, no black/flicker.
+        Bitmap thumb = thumbCache.get(at);
+        if (thumb != null) {
+            statusText.setVisibility(View.GONE);
+            image.setImageBitmap(thumb);
+        } else {
+            statusText.setText("Loading from laptop…");
+            statusText.setVisibility(View.VISIBLE);
+            io.execute(() -> {
+                Bitmap t = loadThumbBitmap(at);
+                if (t == null) return;
+                thumbCache.put(at, t);
+                main.post(() -> {
+                    if (gen != generation || isFinishing()) return;
+                    if (image.getDrawable() == null) {
+                        statusText.setVisibility(View.GONE);
+                        image.setImageBitmap(t);
+                    }
+                });
+            });
+        }
         io.execute(() -> {
             Bitmap bmp = loadBitmap(at);
             main.post(() -> {
                 if (bmp != null) bitmapCache.put(at, bmp);
                 if (gen != generation || isFinishing()) return;
                 if (bmp == null) {
-                    showConnectionError();
+                    // Thumb already up: keep it, no error over a picture.
+                    if (image.getDrawable() == null) showConnectionError();
                 } else {
                     statusText.setVisibility(View.GONE);
-                    image.setImageBitmap(bmp);
+                    image.setImageBitmap(bmp); // sharpen in place
                 }
             });
         });
@@ -793,8 +936,16 @@ public final class PreviewActivity extends Activity {
 
         @Override public void setImageBitmap(Bitmap bmp) {
             super.setImageBitmap(bmp);
+            if (getDrawable() != null) getDrawable().setFilterBitmap(true);
             scale = 1f;
-            post(this::fit);
+            // Fit NOW, not post(): the posted fit drew one frame at
+            // intrinsic size first — that was the swipe flicker.
+            fit();
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            if (scale <= 1.01f) fit();
         }
 
         private void fit() {
@@ -970,6 +1121,21 @@ public final class PreviewActivity extends Activity {
                 null);
     }
 
+    /** Video plays but sound codec unsupported (e.g. AC3/DTS): never silent. */
+    private void showNoAudioSheet() {
+        if (noAudioShown || errorShown || isFinishing()) return;
+        noAudioShown = true;
+        Ui.resultSheet(this, "This movie's sound can't play here",
+                "The picture works, but this app cannot play its sound. "
+                        + "Open with another app? Like MX Player or VLC — "
+                        + "it will stream straight from your laptop.",
+                "Nothing was downloaded. The file stays on your laptop.",
+                "Open with another app",
+                () -> { noAudioShown = false; openExternal(); },
+                "Watch without sound", () -> {},
+                null);
+    }
+
     private void showError(String title, String body, boolean offerSave) {
         if (errorShown || isFinishing()) return;
         errorShown = true;
@@ -1008,12 +1174,28 @@ public final class PreviewActivity extends Activity {
             proxy.stop();
             proxy = null;
         }
+        PlayerAudio.abandonFocus(this, audioFocus);
+        audioFocus = null;
+        noAudioShown = false;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        Ui.refreshGlass(this);
         enterImmersive();
+    }
+
+    @Override public void finish() {
+        if (!finishingShared && index == initialIndex
+                && Ui.hasSharedPreview(this, stage)) {
+            finishingShared = true;
+            finishAfterTransition();
+            return;
+        }
+        if (stage != null) stage.setTransitionName(null);
+        super.finish();
+        Ui.transitionBack(this);
     }
 
     @Override protected void onPause() {

@@ -50,8 +50,16 @@ public final class AlbumAdapter extends BaseAdapter {
             };
     private final Set<String> inFlight =
             Collections.synchronizedSet(new HashSet<>());
-    private final Set<String> failed =
-            Collections.synchronizedSet(new HashSet<>());
+    // Failure is a cooldown, never permanent (v1.3.19 black cells):
+    // a transient decode failure used to poison the tile forever.
+    private final Map<String, Long> retryAt =
+            Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Integer> attempts =
+            Collections.synchronizedMap(new HashMap<>());
+    // Cells that asked while a load was in flight: completion must
+    // paint them too (prefetch-then-bind used to stay black).
+    private final Map<String, java.util.List<java.lang.ref.WeakReference<ImageView>>>
+            waiters = Collections.synchronizedMap(new HashMap<>());
     private Map<String, Integer> selectedOrder;
     private Drawable ring;
     private GridView grid;
@@ -64,8 +72,9 @@ public final class AlbumAdapter extends BaseAdapter {
         this.items = items;
         this.selected = selected;
         cellPx = activity.getResources().getDisplayMetrics().widthPixels / 3;
-        // Grid-size thumbs only: 256px covers a ~120dp cell at 2x.
-        thumbPx = Math.max(192, Math.min(256, cellPx));
+        // Full cell resolution (v1.3.19 quality): cell is ~360px on
+        // 1080p; 256 was upscaled. Cap 512 for speed/memory.
+        thumbPx = Math.max(512, Math.min(768, cellPx * 2));
     }
 
     public void attachGrid(GridView grid) { this.grid = grid; }
@@ -85,41 +94,65 @@ public final class AlbumAdapter extends BaseAdapter {
     private void requestThumb(TransferJob.MediaItem item, ImageView image,
             int position, boolean prefetch) {
         String key = item.uri.toString();
-        if (cache.get(key) != null || failed.contains(key)
-                || !inFlight.add(key)) {
+        if (cache.get(key) != null) return;
+        Long until = retryAt.get(key);
+        if (until != null && System.currentTimeMillis() < until) return;
+        if (!inFlight.add(key)) {
+            if (image != null) {
+                synchronized (waiters) {
+                    waiters.computeIfAbsent(key,
+                            k -> new java.util.ArrayList<>())
+                            .add(new java.lang.ref.WeakReference<>(image));
+                }
+            }
             return;
         }
         thumbs.execute(() -> {
             try {
-                if (!prefetch && grid != null) {
+                // Stale-skip only when nobody is waiting on this cell:
+                // a targeted request whose holder still shows this key
+                // is visible, load it whatever the position math says.
+                if (prefetch && grid != null) {
                     int first = grid.getFirstVisiblePosition();
                     int last = grid.getLastVisiblePosition();
                     if (last >= first && (position < first - 6
                             || position > last + 12)) {
-                        return; // stale: scrolled past, skip decode
+                        return;
                     }
                 }
                 Bitmap bmp = activity.getContentResolver().loadThumbnail(
                         item.uri, new Size(thumbPx, thumbPx), null);
-                if (bmp == null) {
-                    failed.add(key);
-                    return;
-                }
+                if (bmp == null) { noteFailure(key); return; }
+                retryAt.remove(key); attempts.remove(key);
                 cache.put(key, bmp);
-                if (image != null) {
-                    main.post(() -> {
-                        if (key.equals(image.getTag())) {
-                            image.setImageBitmap(bmp);
+                java.util.List<java.lang.ref.WeakReference<ImageView>> ws;
+                synchronized (waiters) { ws = waiters.remove(key); }
+                main.post(() -> {
+                    if (image != null && key.equals(image.getTag())) {
+                        image.setImageBitmap(bmp);
+                    }
+                    if (ws != null) for (java.lang.ref.WeakReference<ImageView> r : ws) {
+                        ImageView iv = r.get();
+                        if (iv != null && key.equals(iv.getTag())) {
+                            iv.setImageBitmap(bmp);
                         }
-                    });
-                }
+                    }
+                });
             } catch (Exception ignored) {
-                failed.add(key);
-                // Broken/odd media: dark cell stays, file can still be sent.
+                noteFailure(key);
             } finally {
                 inFlight.remove(key);
             }
         });
+    }
+
+    private void noteFailure(String key) {
+        int n = attempts.getOrDefault(key, 0) + 1;
+        attempts.put(key, n);
+        long cooldown = Math.min(30_000L, 1_500L << Math.min(4, n - 1));
+        retryAt.put(key, System.currentTimeMillis() + cooldown);
+        synchronized (waiters) { waiters.remove(key); }
+        if (n <= 4) main.postDelayed(this::notifyDataSetChanged, cooldown + 50);
     }
 
     @Override public View getView(int position, View convertView, ViewGroup parent) {

@@ -564,12 +564,12 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid path")
 		return
 	}
-	width := queryInt(r, "w", 256)
+	width := queryInt(r, "w", 768)
 	if width <= 0 {
-		width = 256
+		width = 512
 	}
-	if width > 1024 {
-		width = 1024
+	if width > 1600 {
+		width = 1600
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
@@ -580,7 +580,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	// cell was the helper-side Get lag. Key includes mtime+size so a
 	// changed file never serves a stale thumb.
 	key := rel + "|" + info.ModTime().UTC().Format("20060102150405.000000000") +
-		"|" + strconv.FormatInt(info.Size(), 10) + "|" + strconv.Itoa(width)
+		"|" + strconv.FormatInt(info.Size(), 10) + "|" + strconv.Itoa(width) + "|v3q92" // v3: box-average+q92, old cache never reused
 	// Singleflight: concurrent requests for the same uncached thumb
 	// (grid bind + prefetch) share one full decode instead of N.
 	for {
@@ -650,7 +650,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	}
 	thumb := scaleImage(img, width)
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, thumb, &jpeg.Options{Quality: 80}); err != nil {
+	if err := jpeg.Encode(&buf, thumb, &jpeg.Options{Quality: 92}); err != nil {
 		writeErr(w, 500, "thumbnail encode failed")
 		return
 	}
@@ -671,7 +671,10 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// scaleImage nearest-neighbor scales down to width (never upscales).
+// scaleImage box-average downscale to width (never upscales).
+// Nearest-neighbor (pre-v1.3.19) aliased badly: grid thumbs read
+// low quality even at the right size. Area averaging each output
+// pixel over its source rectangle is the cheap correct filter.
 func scaleImage(src image.Image, width int) image.Image {
 	b := src.Bounds()
 	sw, sh := b.Dx(), b.Dy()
@@ -685,10 +688,34 @@ func scaleImage(src image.Image, width int) image.Image {
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
 	for y := 0; y < dh; y++ {
-		sy := b.Min.Y + y*sh/dh
+		y0 := b.Min.Y + y*sh/dh
+		y1 := b.Min.Y + (y+1)*sh/dh
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
 		for x := 0; x < dw; x++ {
-			sx := b.Min.X + x*sw/dw
-			dst.Set(x, y, color.RGBAModel.Convert(src.At(sx, sy)))
+			x0 := b.Min.X + x*sw/dw
+			x1 := b.Min.X + (x+1)*sw/dw
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
+			var rSum, gSum, bSum, aSum, n uint64
+			for sy := y0; sy < y1; sy++ {
+				for sx := x0; sx < x1; sx++ {
+					r, g, bl, a := src.At(sx, sy).RGBA()
+					rSum += uint64(r)
+					gSum += uint64(g)
+					bSum += uint64(bl)
+					aSum += uint64(a)
+					n++
+				}
+			}
+			dst.SetRGBA(x, y, color.RGBA{
+				R: uint8(rSum / n >> 8),
+				G: uint8(gSum / n >> 8),
+				B: uint8(bSum / n >> 8),
+				A: uint8(aSum / n >> 8),
+			})
 		}
 	}
 	return dst

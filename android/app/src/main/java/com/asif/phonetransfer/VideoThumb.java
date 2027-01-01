@@ -31,7 +31,7 @@ public final class VideoThumb {
 
     /** Frame grabs are heavier than image thumbs; cap at 2 at once. */
     private static final Semaphore GATE = new Semaphore(2);
-    private static final int WIDTH = 256;
+    private static final int WIDTH = 768; // v1.3.19: 256 read blurry in grid/poster
 
     public static String key(HelperClient.RemoteFile f) {
         return f.path + "|" + f.size + "|" + f.modifiedUnix;
@@ -43,7 +43,7 @@ public final class VideoThumb {
                     .digest(key(f).getBytes("UTF-8"));
             StringBuilder sb = new StringBuilder();
             for (byte b : digest) sb.append(String.format("%02x", b));
-            File dir = new File(ctx.getCacheDir(), "video-thumbs");
+            File dir = new File(ctx.getCacheDir(), "video-thumbs-v3"); // v3: 768px/q92, old cache never reused
             if (!dir.exists()) dir.mkdirs();
             return new File(dir, sb + ".jpg");
         } catch (Exception e) {
@@ -107,7 +107,7 @@ public final class VideoThumb {
             File file = cacheFile(ctx, f);
             if (file != null) {
                 try (FileOutputStream out = new FileOutputStream(file)) {
-                    thumb.compress(Bitmap.CompressFormat.JPEG, 80, out);
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 92, out);
                 } catch (Exception ignored) {
                     file.delete();
                 }

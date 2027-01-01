@@ -4,13 +4,19 @@ import android.animation.ArgbEvaluator;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.animation.DecelerateInterpolator;
+import android.transition.ChangeBounds;
+import android.transition.ChangeTransform;
+import android.transition.Fade;
+import android.transition.TransitionSet;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.view.WindowInsets;
@@ -38,8 +44,14 @@ import java.util.List;
  * never decoration. Drawn line icons (Icons.java), no glyphs, no coloured
  * discs. Three weights only (400/500/600), tight type scale, 8dp grid,
  * 24dp margins, hairline borders, radii 20/14/full. Fake glass only on
- * floating surfaces. Fake glass only on
- * floating surfaces. Subtraction is the polish.
+ * floating surfaces (Mimi fake-glass recipe, v1.3.17, corrected
+ * v1.3.18): flat translucent white 8% over near-black (dark first,
+ * glassy second — NO vertical gradient wash), 1px white ~18%
+ * border, thin barely-there inset line on the top edge only,
+ * no heavy shadow, no live blur. Only floating pill /
+ * progress sheet / menus / Sent strip / selection + floating progress
+ * pills — never list items, grid cells, rows, hero, white Pause.
+ * Subtraction is the polish.
  *
  * Asif colour rule (2027-01-01): black ~70%, white ~20%, green ~10%.
  * Green is rare and small, only where needed (state/progress/logo), and
@@ -56,8 +68,12 @@ public final class Ui {
     public static final int FAINT = Color.rgb(102, 102, 102);      // #666666
     public static final int ACCENT = Color.rgb(74, 222, 128);      // #4ADE80 state/progress only
     public static final int DANGER = Color.rgb(248, 113, 113);     // #F87171 destructive text only
-    public static final int GLASS = Color.argb(238, 26, 26, 26);   // floating pill/strip/sheet
-    public static final int GLASS_BORDER = Color.rgb(52, 52, 52);  // #343434
+    public static final int GLASS = Color.argb(235, 13, 13, 13);   // near-black base under glass fill
+    public static final int GLASS_SHEET = Color.argb(242, 10, 10, 10); // sheet near-black, dark first
+    public static final int GLASS_FILL = Color.argb(20, 255, 255, 255);   // flat white 8%
+    public static final int GLASS_FILL_PRESSED = Color.argb(31, 255, 255, 255); // flat white 12% pressed
+    public static final int GLASS_BORDER = Color.argb(46, 255, 255, 255); // 1px white 18%
+    public static final int GLASS_HANDLE = Color.argb(64, 255, 255, 255); // white 25%
     public static final int CELL = Color.rgb(26, 26, 26);          // thumbnail placeholder
     /** Highlighted-but-not-primary fill: translucent white ~11%. */
     public static final int HIGHLIGHT_FILL = Color.argb(28, 255, 255, 255);
@@ -75,6 +91,51 @@ public final class Ui {
 
     private Ui() {}
 
+    // Glass toggle (Asif, 2027-01-02): Settings switch, default OFF =
+    // flat black floating surfaces; ON = corrected v1.3.18 glass.
+    // GlassDrawable reads this on every draw, so flipping it applies
+    // immediately to surfaces already on screen (refreshGlass below
+    // invalidates the tree; onResume refresh covers other screens).
+    private static volatile boolean glassOn = false;
+
+    public static boolean glassEnabled() { return glassOn; }
+
+    /** Re-read the persisted toggle (called from applyTheme). */
+    public static void syncGlass(Context c) {
+        try { glassOn = new Prefs(c).glassEnabled(); }
+        catch (Throwable ignored) { glassOn = false; }
+    }
+
+    /** Flip + persist + repaint this screen now. */
+    public static void setGlassEnabled(Activity a, boolean on) {
+        glassOn = on;
+        try { new Prefs(a).setGlassEnabled(on); }
+        catch (Throwable ignored) {}
+        refreshGlass(a);
+    }
+
+    /** Repaint every view so existing glass/flat surfaces swap now. */
+    public static void refreshGlass(Activity a) {
+        if (a == null) return;
+        syncGlass(a);
+        try {
+            View decor = a.getWindow() == null ? null
+                    : a.getWindow().getDecorView();
+            invalidateTree(decor);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void invalidateTree(View v) {
+        if (v == null) return;
+        v.invalidate();
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                invalidateTree(g.getChildAt(i));
+            }
+        }
+    }
+
     public static int dp(Activity a, int dp) {
         return (int) TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, dp, a.getResources().getDisplayMetrics());
@@ -89,6 +150,8 @@ public final class Ui {
      * Pure black ground stays; bar icons stay white.
      */
     public static void applyTheme(Activity a) {
+        initFonts(a);
+        syncGlass(a);
         // Defensive (v1.3.8 startup crash): window dressing must never
         // kill the app. Any OEM quirk here falls back to the theme's
         // black ground and the screen still renders.
@@ -259,30 +322,167 @@ public final class Ui {
         return states;
     }
 
-    // App's own clean sans, always: explicit "sans-serif" family, never
-    // Typeface.DEFAULT — DEFAULT follows the phone's font setting, which
-    // rendered script-like on Asif's phone (2027-01-01 screenshot) and
-    // made the design look accidental. Typography must look intentional
-    // regardless of the phone font. Every text view goes through here.
-    private static final Typeface SANS = createSans();
 
-    private static Typeface createSans() {
+    /**
+     * Fake glass (Mimi recipe, corrected v1.3.18): near-black base +
+     * FLAT translucent white fill (8%, 12% pressed — no gradient wash,
+     * sheet read washed light-grey before) + 1px white-18% border +
+     * thin inset highlight line on the top edge only, barely-there.
+     * No live blur, no heavy shadow. Floating surfaces only.
+     */
+    public static final class GlassDrawable
+            extends android.graphics.drawable.Drawable {
+        private final float radiusPx;
+        private final float oneDp;
+        private final boolean topOnly;
+        private final boolean pressed;
+        private final int base;
+        private final boolean sheet;
+        private final android.graphics.Paint paint =
+                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+
+        GlassDrawable(Activity a, int radiusDp, boolean topOnly,
+                      boolean pressed, boolean sheet) {
+            this.radiusPx = dp(a, Math.min(radiusDp, 40));
+            this.oneDp = dp(a, 1);
+            this.topOnly = topOnly;
+            this.pressed = pressed;
+            this.base = sheet ? GLASS_SHEET : GLASS;
+            this.sheet = sheet;
+        }
+
+        @Override public void draw(android.graphics.Canvas c) {
+            android.graphics.Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            float r = Math.min(radiusPx, b.height() / 2f);
+            rect.set(b.left, b.top, b.right, b.bottom);
+            path.reset();
+            if (topOnly) {
+                path.addRoundRect(rect, new float[]{r, r, r, r, 0, 0, 0, 0},
+                        android.graphics.Path.Direction.CW);
+            } else {
+                path.addRoundRect(rect, r, r, android.graphics.Path.Direction.CW);
+            }
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setShader(null);
+            if (!glassOn) {
+                // Flat black (glass OFF, the default): opaque near-black,
+                // hairline border, pressed a touch lighter. No translucent
+                // fill, no top sheen — nothing glassy left.
+                paint.setColor(pressed ? Color.rgb(26, 26, 26)
+                        : (sheet ? Color.rgb(10, 10, 10)
+                                 : Color.rgb(13, 13, 13)));
+                c.drawPath(path, paint);
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(1f);
+                paint.setColor(pressed
+                        ? Color.argb(115, 255, 255, 255) : BORDER);
+                rect.inset(0.5f, 0.5f);
+                path.reset();
+                if (topOnly) {
+                    path.addRoundRect(rect,
+                            new float[]{r, r, r, r, 0, 0, 0, 0},
+                            android.graphics.Path.Direction.CW);
+                } else {
+                    path.addRoundRect(rect, r, r,
+                            android.graphics.Path.Direction.CW);
+                }
+                c.drawPath(path, paint);
+                return;
+            }
+            paint.setColor(base);
+            c.drawPath(path, paint);
+            // Flat fill only — no vertical gradient (v1.3.18: the wash
+            // made sheets read light-grey; dark first, glassy second).
+            paint.setColor(pressed ? GLASS_FILL_PRESSED : GLASS_FILL);
+            c.drawPath(path, paint);
+            // Top highlight: thin inset line on the top edge only,
+            // barely-there (white ~9%, 1dp, ends clear of the corners).
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(oneDp);
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            paint.setColor(Color.argb(22, 255, 255, 255));
+            float inset = Math.max(r * 0.7f, oneDp * 12f);
+            float hy = b.top + oneDp * 1.5f;
+            if (b.width() > inset * 2f) {
+                c.drawLine(b.left + inset, hy, b.right - inset, hy, paint);
+            }
+            paint.setStrokeCap(android.graphics.Paint.Cap.BUTT);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(1f);
+            paint.setColor(pressed
+                    ? Color.argb(115, 255, 255, 255) : GLASS_BORDER);
+            rect.inset(0.5f, 0.5f);
+            path.reset();
+            if (topOnly) {
+                path.addRoundRect(rect, new float[]{r, r, r, r, 0, 0, 0, 0},
+                        android.graphics.Path.Direction.CW);
+            } else {
+                path.addRoundRect(rect, r, r, android.graphics.Path.Direction.CW);
+            }
+            c.drawPath(path, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) {
+            paint.setColorFilter(f);
+        }
+        @Override public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** Glass background, full radius (999 = pill). */
+    public static GlassDrawable glass(Activity a, int radiusDp) {
+        return new GlassDrawable(a, radiusDp, false, false, false);
+    }
+
+    /** Glass sheet background: radius 20 top corners only, slightly higher. */
+    public static GlassDrawable glassSheet(Activity a) {
+        return new GlassDrawable(a, 20, true, false, true);
+    }
+
+    /** Tappable glass: brighter fill + border while pressed/focused. */
+    public static android.graphics.drawable.StateListDrawable glassButton(
+            Activity a, int radiusDp) {
+        android.graphics.drawable.StateListDrawable states =
+                new android.graphics.drawable.StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed},
+                new GlassDrawable(a, radiusDp, false, true, false));
+        states.addState(new int[]{android.R.attr.state_focused},
+                new GlassDrawable(a, radiusDp, false, true, false));
+        states.addState(new int[]{}, glass(a, radiusDp));
+        return states;
+    }
+
+    // App's own embedded clean sans (v1.3.20): the phone remapped the
+    // system "sans-serif" alias to Asif's script font, so no system
+    // family can be trusted. Noto Sans subset (OFL) ships in res/font;
+    // every TextView/EditText/dialog goes through weight()/text().
+    private static Typeface fontRegular;
+    private static Typeface fontMedium;
+    private static Typeface fontSemibold;
+
+    public static void initFonts(Context c) {
+        if (fontRegular != null || c == null) return;
         try {
-            Typeface t = Typeface.create("sans-serif", Typeface.NORMAL);
-            return t != null ? t : Typeface.DEFAULT;
+            fontRegular = c.getResources().getFont(R.font.toho_regular);
+            fontMedium = c.getResources().getFont(R.font.toho_medium);
+            fontSemibold = c.getResources().getFont(R.font.toho_semibold);
         } catch (Throwable ignored) {
-            return Typeface.DEFAULT;
+            fontRegular = fontMedium = fontSemibold = null;
         }
     }
 
     public static Typeface weight(int w) {
-        try {
-            Typeface t = Typeface.create(SANS, w, false);
-            if (t != null) return t;
-        } catch (Throwable ignored) {
-            // fall through to a plain style below
-        }
-        return Typeface.create(SANS,
+        Typeface t = w >= W_SEMIBOLD ? fontSemibold
+                : w >= W_MEDIUM ? fontMedium : fontRegular;
+        if (t != null) return t;
+        // Only before first Activity init; never the script-mapped alias
+        // once embedded fonts are loaded.
+        return Typeface.create("sans-serif",
                 w >= W_SEMIBOLD ? Typeface.BOLD : Typeface.NORMAL);
     }
 
@@ -291,6 +491,7 @@ public final class Ui {
     // medium uppercase +1.2 grey. Body 15–16/1.45. Hint 13 grey.
 
     public static TextView text(Activity a, String s, float sp, int color, int weight) {
+        initFonts(a);
         TextView t = new TextView(a);
         t.setText(s);
         t.setTextSize(sp);
@@ -705,6 +906,161 @@ public final class Ui {
                 animRes(a, "slide_out_right", android.R.anim.slide_out_right));
     }
 
+
+    // ---- Asif animations v1.3.21: tab glide / shared element / number
+    // roll / stack recede. Calm, meaningful, all <300ms, transform+alpha
+    // only, animator-scale respected (0 = instant final state). ----
+
+    /** Number roll: new value rolls in from below (up) / above (down). */
+    public static void rollText(TextView t, String next, boolean up) {
+        if (t == null || next == null) return;
+        CharSequence old = t.getText();
+        if (next.contentEquals(old == null ? "" : old)) return;
+        t.setText(next);
+        long d = dur(t.getContext(), 180);
+        if (d == 0) { t.setAlpha(1f); t.setTranslationY(0f); return; }
+        t.animate().cancel();
+        t.setAlpha(0.35f);
+        t.setTranslationY(dpF(t, up ? 7 : -7));
+        t.animate().alpha(1f).translationY(0f).setDuration(d)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    /** Roll the number inside a count pill ("N selected"). */
+    public static void rollCountPill(LinearLayout pill, int count) {
+        if (pill == null) return;
+        for (int i = 0; i < pill.getChildCount(); i++) {
+            if (pill.getChildAt(i) instanceof TextView) {
+                TextView t = (TextView) pill.getChildAt(i);
+                int old = -1;
+                try {
+                    String cur = String.valueOf(t.getText());
+                    old = Integer.parseInt(cur.split(" ")[0]);
+                } catch (Exception ignored) {}
+                rollText(t, count + " selected", count >= old);
+                return;
+            }
+        }
+    }
+
+    public static final String SHARED_PREVIEW = "toho-preview-shared";
+
+    /** Destination side: stage carries the shared element. Call before
+     *  setContentView. No-op when animations are off. */
+    public static void prepareSharedPreview(Activity a, View stage) {
+        if (a == null || stage == null || dur(a, 260) == 0) return;
+        try {
+            Window w = a.getWindow();
+            w.requestFeature(Window.FEATURE_CONTENT_TRANSITIONS);
+            TransitionSet shared = new TransitionSet()
+                    .addTransition(new ChangeBounds())
+                    .addTransition(new ChangeTransform())
+                    .setDuration(dur(a, 260))
+                    .setInterpolator(new DecelerateInterpolator());
+            w.setSharedElementEnterTransition(shared);
+            w.setSharedElementReturnTransition(shared);
+            Fade fade = new Fade();
+            fade.setDuration(dur(a, 180));
+            w.setEnterTransition(fade);
+            w.setReturnTransition(fade);
+            stage.setTransitionName(SHARED_PREVIEW);
+        } catch (Throwable ignored) {
+            stage.setTransitionName(null);
+        }
+    }
+
+    private static View sharedSource(View cell) {
+        // Thumbnail itself (child 0), not badges/markers on the cell.
+        if (cell instanceof ViewGroup && ((ViewGroup) cell).getChildCount() > 0) {
+            return ((ViewGroup) cell).getChildAt(0);
+        }
+        return cell;
+    }
+
+    /** Source side: grid thumbnail grows into the preview stage.
+     *  Returns false when animations off / no cell (caller falls back
+     *  to the plain slide transition). */
+    public static boolean startSharedPreview(Activity a, Intent intent,
+                                             View cell, int requestCode) {
+        if (a == null || intent == null || cell == null || dur(a, 260) == 0) {
+            return false;
+        }
+        try {
+            View src = sharedSource(cell);
+            src.setTransitionName(SHARED_PREVIEW);
+            android.os.Bundle opts = ActivityOptions
+                    .makeSceneTransitionAnimation(a, src, SHARED_PREVIEW)
+                    .toBundle();
+            if (requestCode >= 0) a.startActivityForResult(intent, requestCode, opts);
+            else a.startActivity(intent, opts);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** True when this preview arrived via the shared element and the
+     *  stage still carries it (not swiped away from the tapped item). */
+    public static boolean hasSharedPreview(Activity a, View stage) {
+        return a != null && stage != null && dur(a, 260) > 0
+                && SHARED_PREVIEW.equals(stage.getTransitionName());
+    }
+
+    // Stack recede: content behind a sheet scales back a touch and
+    // dims, so the sheet reads as the top of a stack. Restored on
+    // dismiss; nested sheets counted so restore happens once.
+    private static final java.util.Map<Activity, Integer> recedeDepth =
+            new java.util.WeakHashMap<>();
+
+    private static View activityContent(Activity a) {
+        try {
+            ViewGroup content = a.findViewById(android.R.id.content);
+            return content != null && content.getChildCount() > 0
+                    ? content.getChildAt(0) : null;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    public static void recedeBehindSheet(Activity a) {
+        if (a == null) return;
+        synchronized (recedeDepth) {
+            Integer n = recedeDepth.get(a);
+            recedeDepth.put(a, n == null ? 1 : n + 1);
+            if (n != null && n > 0) return;
+        }
+        View root = activityContent(a);
+        if (root == null) return;
+        long d = dur(a, 260);
+        root.animate().cancel();
+        if (d == 0) return;
+        root.setPivotX(root.getWidth() / 2f);
+        root.setPivotY(root.getHeight() / 2f);
+        root.animate().scaleX(0.965f).scaleY(0.965f).alpha(0.78f)
+                .translationY(-dpF(root, 6)).setDuration(d)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    public static void restoreBehindSheet(Activity a) {
+        if (a == null) return;
+        synchronized (recedeDepth) {
+            Integer n = recedeDepth.get(a);
+            if (n == null) return;
+            if (n > 1) { recedeDepth.put(a, n - 1); return; }
+            recedeDepth.remove(a);
+        }
+        View root = activityContent(a);
+        if (root == null) return;
+        long d = dur(a, 240);
+        root.animate().cancel();
+        if (d == 0) {
+            root.setScaleX(1f); root.setScaleY(1f);
+            root.setAlpha(1f); root.setTranslationY(0f);
+            return;
+        }
+        root.animate().scaleX(1f).scaleY(1f).alpha(1f).translationY(0f)
+                .setDuration(d)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
     /** Bottom-sheet window animation (slide up + dim fade). */
     public static void applySheetWindowAnimation(Activity a, Window w) {
         if (a == null || w == null) return;
@@ -866,11 +1222,10 @@ public final class Ui {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(buttonBackground(a, GLASS,
-                Color.rgb(52, 52, 52), GLASS_BORDER, 999));
+        row.setBackground(glassButton(a, 999));
         row.setPadding(dp(a, 12), 0, dp(a, 12), 0);
         row.setMinimumHeight(dp(a, 38));
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         TextView t = text(a, label, 13.5f, TEXT, W_SEMIBOLD);
         tabular(t);
         t.setMaxLines(1);
@@ -891,7 +1246,7 @@ public final class Ui {
                 Color.rgb(214, 214, 214), 0, 999));
         row.setPadding(dp(a, 24), 0, dp(a, 24), 0);
         row.setMinimumHeight(dp(a, 56));
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         row.setClickable(true);
         row.setFocusable(true);
         TextView act = text(a, actionWord, 16f, Color.BLACK, W_SEMIBOLD);
@@ -982,6 +1337,7 @@ public final class Ui {
     }
 
     private static Dialog bottomDialog(Activity a) {
+        initFonts(a);
         Dialog d = new Dialog(a);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window w = d.getWindow();
@@ -1007,6 +1363,17 @@ public final class Ui {
      * Edge-to-edge on phones; capped + centred on very wide screens.
      */
     public static void showSheet(Activity a, Dialog d, View shell) {
+        showSheet(a, d, shell, null);
+    }
+
+    public static void showSheet(Activity a, Dialog d, View shell,
+                                 Runnable onDismiss) {
+        recedeBehindSheet(a);
+        final boolean[] restored = {false};
+        d.setOnDismissListener(dialog -> {
+            if (!restored[0]) { restored[0] = true; restoreBehindSheet(a); }
+            if (onDismiss != null) onDismiss.run();
+        });
         d.setContentView(shell, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1034,15 +1401,10 @@ public final class Ui {
     private static LinearLayout sheetShell(Activity a) {
         LinearLayout shell = new LinearLayout(a);
         shell.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(SURFACE);
-        bg.setStroke(1, BORDER);
-        float r = dp(a, 20);
-        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        shell.setBackground(bg);
+        shell.setBackground(glassSheet(a));
         shell.setPadding(dp(a, 24), dp(a, 12), dp(a, 24), dp(a, 24));
         View handle = new View(a);
-        handle.setBackground(rounded(a, GLASS_BORDER, 0, 0, 999));
+        handle.setBackground(rounded(a, GLASS_HANDLE, 0, 0, 999));
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(a, 36), dp(a, 4));
         hLp.gravity = Gravity.CENTER_HORIZONTAL;
         hLp.bottomMargin = dp(a, 20);
@@ -1093,7 +1455,7 @@ public final class Ui {
         public void setProgress(long done, long total) {
             if (total > 0) {
                 int p = (int) Math.min(100, done * 100 / total);
-                pct.setText(p + "%");
+                rollText(pct, p + "%", true);
                 bar.setProgress(p * 10);
                 line.setText(String.format(java.util.Locale.US,
                         "%.1f MB of %.1f MB", done / 1048576.0,
@@ -1232,6 +1594,47 @@ public final class Ui {
     }
 
 
+    /** Minimal bullet sheet (Asif: bullets, not excessive info). */
+    public static void bulletSheet(Activity a, String title, String[] bullets,
+                                   String primaryLabel, Runnable primaryAction) {
+        Dialog d = bottomDialog(a);
+        LinearLayout shell = sheetShell(a);
+        addFull(shell, title(a, title, 21));
+        LinearLayout list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, dp(a, 18), 0, dp(a, 4));
+        for (String b : bullets) {
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            TextView dot = text(a, "\u2022", 15, ACCENT, W_SEMIBOLD);
+            dot.setPadding(0, 0, dp(a, 12), 0);
+            row.addView(dot);
+            TextView line = text(a, b, 15.5f, MUTED, W_REGULAR);
+            line.setLineSpacing(0, 1.35f);
+            row.addView(line, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = dp(a, 14);
+            list.addView(row, rLp);
+        }
+        addFull(shell, list);
+        LinearLayout pill = primaryPill(a, null, primaryLabel);
+        pill.setOnClickListener(v -> {
+            d.dismiss();
+            if (primaryAction != null) primaryAction.run();
+        });
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 52));
+        pLp.topMargin = dp(a, 10);
+        shell.addView(pill, pLp);
+        TextView close = quietAction(a, "Not now", MUTED);
+        close.setOnClickListener(v -> d.dismiss());
+        addFull(shell, close);
+        showSheet(a, d, shell);
+    }
+
     /**
      * Polished result/error sheet: what happened, what is safe, one proper
      * pill for the next action. Technical detail only behind "Details".
@@ -1345,6 +1748,7 @@ public final class Ui {
         private boolean cancelling = false;
         private final View checkIcon;
         private float shownPct = 0f;
+        private int shownPctInt = 0;
         private ValueAnimator pctAnim;
         private boolean celebrated = false;
         private long lastBytes = -1;
@@ -1355,17 +1759,12 @@ public final class Ui {
             super(a);
             this.activity = a;
             setOrientation(VERTICAL);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(SURFACE);
-            bg.setStroke(1, BORDER);
-            float r = dp(a, 20);
-            bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-            setBackground(bg);
+            setBackground(glassSheet(a));
             setPadding(dp(a, 24), dp(a, 12), dp(a, 24), dp(a, 20));
-            setElevation(dp(a, 12));
+            setElevation(dp(a, 4));
 
             View handle = new View(a);
-            handle.setBackground(rounded(a, GLASS_BORDER, 0, 0, 999));
+            handle.setBackground(rounded(a, GLASS_HANDLE, 0, 0, 999));
             LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(a, 36), dp(a, 4));
             hLp.gravity = Gravity.CENTER_HORIZONTAL;
             hLp.bottomMargin = dp(a, 20);
@@ -1451,9 +1850,10 @@ public final class Ui {
         /** Smoothly move bar + % toward target; never jumps, % stays tabular. */
         private void animatePct(int target) {
             if (pctAnim != null) pctAnim.cancel();
-            long d = dur(activity, 320);
+            long d = dur(activity, 280);
             if (d == 0 || Math.abs(target - shownPct) < 0.5f) {
                 shownPct = target;
+                shownPctInt = target;
                 pct.setText(target + "%");
                 bar.setProgress(target * 10);
                 return;
@@ -1463,7 +1863,11 @@ public final class Ui {
             pctAnim.setInterpolator(new DecelerateInterpolator());
             pctAnim.addUpdateListener(anim -> {
                 shownPct = (Float) anim.getAnimatedValue();
-                pct.setText(Math.round(shownPct) + "%");
+                int v = Math.round(shownPct);
+                if (v != shownPctInt) { // number roll per integer step
+                    rollText(pct, v + "%", v > shownPctInt);
+                    shownPctInt = v;
+                }
                 bar.setProgress(Math.round(shownPct * 10f));
             });
             pctAnim.start();
@@ -1601,6 +2005,7 @@ public final class Ui {
             checkIcon.setVisibility(View.GONE);
             if (pctAnim != null) pctAnim.cancel();
             shownPct = 0f;
+            shownPctInt = 0;
             pct.setText("0%");
             bar.setProgress(0);
             bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
@@ -1629,15 +2034,11 @@ public final class Ui {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(GLASS);
-        bg.setCornerRadius(dp(a, 999));
-        bg.setStroke(1, GLASS_BORDER);
-        row.setBackground(bg);
+        row.setBackground(glassButton(a, 999));
         row.setPadding(dp(a, 18), dp(a, 12), dp(a, 20), dp(a, 12));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         View iv = Icons.view(a, Icons.Kind.PAUSE, 18, TEXT);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(a, 18), dp(a, 18));
         lp.rightMargin = dp(a, 10);
@@ -1654,7 +2055,15 @@ public final class Ui {
         setPillIcon(pill, p.paused ? Icons.Kind.PLAY : Icons.Kind.PAUSE, TEXT);
         String verb = p.paused ? "Paused"
                 : (p.kind == TransferJob.Kind.GET ? "Saving" : "Sending");
-        setPillLabel(pill, verb + "  ·  " + p.percent() + "%");
+        // Number roll on the % (label text child rolls in place).
+        for (int i = 0; i < pill.getChildCount(); i++) {
+            if (pill.getChildAt(i) instanceof TextView) {
+                rollText((TextView) pill.getChildAt(i),
+                        verb + "  \u00b7  " + p.percent() + "%", true);
+                return;
+            }
+        }
+        setPillLabel(pill, verb + "  \u00b7  " + p.percent() + "%");
     }
 
     /**
@@ -1667,11 +2076,10 @@ public final class Ui {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(buttonBackground(a, GLASS,
-                Color.rgb(52, 52, 52), GLASS_BORDER, 999));
+        row.setBackground(glassButton(a, 999));
         row.setPadding(dp(a, 12), 0, dp(a, 12), 0);
         row.setMinimumHeight(dp(a, 38));
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         if (icon != null) {
             View iv = Icons.view(a, icon, 16, TEXT);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(a, 16), dp(a, 16));
@@ -1708,11 +2116,10 @@ public final class Ui {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
-        row.setBackground(buttonBackground(a, GLASS,
-                Color.rgb(52, 52, 52), GLASS_BORDER, 999));
+        row.setBackground(glassButton(a, 999));
         row.setMinimumWidth(dp(a, 38));
         row.setMinimumHeight(dp(a, 38));
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         row.addView(Icons.view(a, icon, 18, TEXT),
                 new LinearLayout.LayoutParams(dp(a, 18), dp(a, 18)));
         row.setClickable(true);
@@ -1726,14 +2133,10 @@ public final class Ui {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(GLASS);
-        bg.setCornerRadius(dp(a, 999));
-        bg.setStroke(1, GLASS_BORDER);
-        row.setBackground(bg);
+        row.setBackground(glass(a, 999));
         row.setPadding(dp(a, 12), 0, dp(a, 12), 0);
         row.setMinimumHeight(dp(a, 38));
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         return row;
     }
 
@@ -1844,14 +2247,10 @@ public final class Ui {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(GLASS);
-        bg.setCornerRadius(dp(a, 999));
-        bg.setStroke(1, GLASS_BORDER);
-        row.setBackground(bg);
+        row.setBackground(glassButton(a, 999));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         row.setContentDescription("Back");
         row.addView(Icons.view(a, Icons.Kind.CHEVRON_LEFT, 24, TEXT),
                 new LinearLayout.LayoutParams(dp(a, 24), dp(a, 24)));
@@ -1877,11 +2276,10 @@ public final class Ui {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
-        row.setBackground(buttonBackground(a, GLASS,
-                Color.rgb(52, 52, 52), GLASS_BORDER, 999));
+        row.setBackground(glassButton(a, 999));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setElevation(dp(a, 10));
+        row.setElevation(dp(a, 3));
         row.setContentDescription("New folder");
         row.addView(Icons.view(a, Icons.Kind.PLUS, 26, TEXT),
                 new LinearLayout.LayoutParams(dp(a, 26), dp(a, 26)));

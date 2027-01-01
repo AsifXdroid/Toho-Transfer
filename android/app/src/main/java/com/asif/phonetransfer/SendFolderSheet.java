@@ -86,17 +86,12 @@ public final class SendFolderSheet {
 
         LinearLayout shell = new LinearLayout(activity);
         shell.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Ui.SURFACE);
-        bg.setStroke(1, Ui.BORDER);
-        float r = Ui.dp(activity, 20);
-        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        shell.setBackground(bg);
+        shell.setBackground(Ui.glassSheet(activity));
         shell.setPadding(Ui.dp(activity, 24), Ui.dp(activity, 12),
                 Ui.dp(activity, 24), Ui.dp(activity, 24));
 
         View handle = new View(activity);
-        handle.setBackground(Ui.rounded(activity, Ui.GLASS_BORDER, 0, 0, 999));
+        handle.setBackground(Ui.rounded(activity, Ui.GLASS_HANDLE, 0, 0, 999));
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
                 Ui.dp(activity, 36), Ui.dp(activity, 4));
         hLp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -147,9 +142,8 @@ public final class SendFolderSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        dialog.setOnDismissListener(d -> io.shutdownNow());
         renderRows(); // main + picked folder usable before the list loads
-        Ui.showSheet(activity, dialog, shell);
+        Ui.showSheet(activity, dialog, shell, () -> io.shutdownNow());
         load();
     }
 

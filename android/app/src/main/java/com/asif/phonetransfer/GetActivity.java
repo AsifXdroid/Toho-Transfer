@@ -60,6 +60,8 @@ public final class GetActivity extends Activity implements TransferService.UiLis
     private final List<HelperClient.RemoteFile> visibleItems = new ArrayList<>();
     private int tab; // 0 All, 1 Photos, 2 Videos, 3 Folders
     private LinearLayout tabRow;
+    private View tabIndicator;
+    private android.animation.ValueAnimator tabAnim;
     private final TextView[] tabViews = new TextView[4];
     private final Set<String> selected = new LinkedHashSet<>();
     private final Set<String> onPhone = new HashSet<>();
@@ -133,13 +135,12 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             // (long-press > Select, or Select all), taps toggle picks.
             // Non-previewable files (documents…) tap = pick, as before.
             if (selected.isEmpty() && HelperClient.isPreviewableName(f.name)) {
-                Ui.tick(view);
                 // Setting ON: videos always open in another app.
                 // Default OFF: play inside; external only if ours fails.
                 if (HelperClient.isVideoName(f.name) && prefs.alwaysExternalVideo()) {
                     openExternal(f);
                 } else {
-                    openPreview(f);
+                    openPreview(f, view);
                 }
                 return;
             }
@@ -227,6 +228,11 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         // Small text tabs only, no plate: selected white on a quiet
         // glass pill, unselected grey. Hides on scroll with the top
         // row; hidden in selection mode (count + Select all instead).
+        // Tab pill glide: one glass pill slides under the labels.
+        FrameLayout tabWrap = new FrameLayout(this);
+        tabIndicator = new View(this);
+        tabIndicator.setBackground(Ui.glassButton(this, 999));
+        tabWrap.addView(tabIndicator, new FrameLayout.LayoutParams(0, 0));
         tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
         tabRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -250,8 +256,13 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             if (i > 0) tLp.leftMargin = Ui.dp(this, 4);
             tabRow.addView(t, tLp);
         }
-        topBar.addView(tabRow, tabRowLp);
-        renderTabs();
+        tabWrap.addView(tabRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        topBar.addView(tabWrap, tabRowLp);
+        renderTabs(false);
+        tabRow.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) ->
+                positionTabIndicator(false));
 
         // Status only (finding / empty / error), hidden once files show.
         statusPill = Ui.glassPill(this);
@@ -379,6 +390,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
 
     @Override protected void onResume() {
         super.onResume();
+        Ui.refreshGlass(this);
         TransferService.setUiListener(this);
         transferUi.refresh();
         updateNewFolderButton();
@@ -452,7 +464,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
     private void setTab(int next) {
         if (tab == next) return;
         tab = next;
-        renderTabs();
+        renderTabs(true);
         refilter();
         if (adapter != null) {
             adapter.notifyDataSetChanged();
@@ -463,16 +475,51 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         updateCount();
     }
 
-    private void renderTabs() {
+    private void renderTabs(boolean animate) {
         for (int i = 0; i < tabViews.length; i++) {
             if (tabViews[i] == null) continue;
             boolean selectedTab = i == tab;
-            tabViews[i].setTextColor(selectedTab ? Ui.TEXT : Ui.MUTED);
-            tabViews[i].setBackground(selectedTab
-                    ? Ui.buttonBackground(this, Ui.GLASS,
-                            Ui.BUTTON_PRESSED_FILL, Ui.GLASS_BORDER, 999)
-                    : null);
+            tabViews[i].setBackground(null); // pill is the gliding indicator
+            if (animate) Ui.colorFade(tabViews[i],
+                    selectedTab ? Ui.TEXT : Ui.MUTED, 200);
+            else tabViews[i].setTextColor(selectedTab ? Ui.TEXT : Ui.MUTED);
         }
+        positionTabIndicator(animate);
+    }
+
+    /** Glide the glass pill to the selected tab (240ms, decelerate). */
+    private void positionTabIndicator(boolean animate) {
+        if (tabIndicator == null || tabViews[tab] == null) return;
+        TextView target = tabViews[tab];
+        if (target.getWidth() == 0) return; // layout listener retries
+        float toX = target.getLeft();
+        int toW = target.getWidth();
+        int toH = target.getHeight();
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) tabIndicator.getLayoutParams();
+        long d = animate ? Ui.dur(this, 240) : 0;
+        if (tabAnim != null) tabAnim.cancel();
+        if (d == 0 || lp.width == 0) {
+            lp.width = toW; lp.height = toH;
+            tabIndicator.setLayoutParams(lp);
+            tabIndicator.setTranslationX(toX);
+            tabIndicator.setTranslationY(target.getTop());
+            return;
+        }
+        final float fromX = tabIndicator.getTranslationX();
+        final int fromW = lp.width;
+        tabAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        tabAnim.setDuration(d);
+        tabAnim.setInterpolator(
+                new android.view.animation.DecelerateInterpolator());
+        tabAnim.addUpdateListener(anim -> {
+            float f = (Float) anim.getAnimatedValue();
+            tabIndicator.setTranslationX(fromX + (toX - fromX) * f);
+            lp.width = Math.round(fromW + (toW - fromW) * f);
+            lp.height = toH;
+            tabIndicator.setLayoutParams(lp);
+        });
+        tabAnim.start();
     }
 
     /** Client-side filter of the cached listing: instant, no reload. */
@@ -792,7 +839,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         // selecting. Exiting restores toggles, hides count.
         boolean selecting = !selected.isEmpty();
         if (countPill != null) {
-            Ui.setTopPillLabel(countPill, selected.size() + " selected");
+            Ui.rollCountPill(countPill, selected.size());
             countPill.setVisibility(selecting ? View.VISIBLE : View.GONE);
         }
         selectAllButton.setVisibility(
@@ -846,9 +893,6 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             } else {
                 Ui.setBigActionLabel(selectionPill, action);
                 selectionPill.setContentDescription(action);
-                if (pillShownCount != selected.size() && countPill != null) {
-                    Ui.tick(countPill);
-                }
             }
             pillShownCount = selected.size();
         }
@@ -984,7 +1028,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
     }
 
     /** Stream preview: all previewable files here, starting at the tapped one. */
-    private void openPreview(HelperClient.RemoteFile tapped) {
+    private void openPreview(HelperClient.RemoteFile tapped, View cell) {
         if (endpoint == null) {
             Toast.makeText(this, "Finding laptop — try again in a moment.",
                     Toast.LENGTH_SHORT).show();
@@ -1012,8 +1056,10 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         intent.putExtra(PreviewActivity.EXTRA_INDEX, start);
         intent.putExtra(PreviewActivity.EXTRA_HOST, endpoint.host);
         intent.putExtra(PreviewActivity.EXTRA_PORT, endpoint.port);
-        startActivity(intent);
-        Ui.transitionForward(this);
+        if (!Ui.startSharedPreview(this, intent, cell, -1)) {
+            startActivity(intent);
+            Ui.transitionForward(this);
+        }
     }
 
     /** Hand any laptop file to another app, streaming (no download first). */
@@ -1070,7 +1116,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             String verb = HelperClient.isVideoName(file.name) ? "Watch"
                     : HelperClient.isAudioName(file.name) ? "Listen" : "View";
             actions.add(new Ui.SheetAction(verb + " now", null,
-                    Icons.Kind.PLAY, false, () -> openPreview(file)));
+                    Icons.Kind.PLAY, false, () -> openPreview(file, null)));
         }
         // External app is NOT in every file menu (Asif): only for files
         // our app cannot open at all (documents etc.). Videos/photos/audio
@@ -1348,7 +1394,10 @@ public final class GetActivity extends Activity implements TransferService.UiLis
     // ---- grid adapter -------------------------------------------------------------------
 
     private final class RemoteAdapter extends BaseAdapter {
+        // Separate pools: video frame grabs (gate 2, slow) must not
+        // starve image thumbs queued behind them (black cells).
         private final ExecutorService thumbs = Executors.newFixedThreadPool(4);
+        private final ExecutorService videoThumbs = Executors.newFixedThreadPool(2);
         // Byte-bounded memory cache (was: HashMap cleared wholesale
         // at 300, so every thumb re-downloaded after the clear).
         private final android.util.LruCache<String, Bitmap> cache =
@@ -1359,11 +1408,18 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 };
         private final Set<String> thumbInFlight =
                 Collections.synchronizedSet(new HashSet<>());
-        // Tiles whose thumb failed (undecodable video etc.): keep the
-        // drawn icon, do not retry on every rebind. Key includes
-        // size+mtime, so a changed file gets a fresh try.
-        private final Set<String> thumbFailed =
-                Collections.synchronizedSet(new HashSet<>());
+        // Failure = cooldown + retry, NEVER permanent (v1.3.19: a
+        // transient Wi-Fi/helper hiccup poisoned the tile black for
+        // the whole session; prefetch failures poisoned visible cells).
+        private final Map<String, Long> thumbRetryAt =
+                Collections.synchronizedMap(new HashMap<>());
+        private final Map<String, Integer> thumbAttempts =
+                Collections.synchronizedMap(new HashMap<>());
+        // Cells that asked while a load was in flight (prefetch first,
+        // bind second): completion paints every waiter, not just the
+        // first requester whose image was null.
+        private final Map<String, java.util.List<Object[]>>
+                thumbWaiters = Collections.synchronizedMap(new HashMap<>());
         private HelperClient thumbClient;
         private String thumbClientKey;
         private android.graphics.drawable.Drawable ring;
@@ -1439,7 +1495,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 StringBuilder sb = new StringBuilder();
                 for (byte b : digest) sb.append(String.format("%02x", b));
                 java.io.File dir = new java.io.File(
-                        getCacheDir(), "image-thumbs");
+                        getCacheDir(), "image-thumbs-v3"); // v3: 768px, old helper q80 cache never reused
                 if (!dir.exists()) dir.mkdirs();
                 return new java.io.File(dir, sb + ".jpg");
             } catch (Exception e) {
@@ -1454,27 +1510,47 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = 1;
-            while (bounds.outWidth / (opts.inSampleSize * 2) >= 256
-                    && bounds.outHeight / (opts.inSampleSize * 2) >= 256) {
+            while (bounds.outWidth / (opts.inSampleSize * 2) >= 768
+                    && bounds.outHeight / (opts.inSampleSize * 2) >= 768) {
                 opts.inSampleSize *= 2;
             }
             return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
         }
 
+        private void noteThumbFailure(String thumbKey) {
+            int n = thumbAttempts.getOrDefault(thumbKey, 0) + 1;
+            thumbAttempts.put(thumbKey, n);
+            long cooldown = Math.min(30_000L, 1_500L << Math.min(4, n - 1));
+            thumbRetryAt.put(thumbKey, System.currentTimeMillis() + cooldown);
+            synchronized (thumbWaiters) { thumbWaiters.remove(thumbKey); }
+            // Self-heal visible black cells without waiting for scroll.
+            if (n <= 4) main.postDelayed(this::notifyDataSetChanged, cooldown + 50);
+        }
+
         private void requestThumb(HelperClient.RemoteFile f, ImageView image,
                 View iconView, int position, boolean prefetch) {
             String thumbKey = VideoThumb.key(f);
-            if (cache.get(thumbKey) != null || thumbFailed.contains(thumbKey)
-                    || endpoint == null || !thumbInFlight.add(thumbKey)) {
+            if (cache.get(thumbKey) != null || endpoint == null) return;
+            Long until = thumbRetryAt.get(thumbKey);
+            if (until != null && System.currentTimeMillis() < until) return;
+            if (!thumbInFlight.add(thumbKey)) {
+                if (image != null) {
+                    synchronized (thumbWaiters) {
+                        thumbWaiters.computeIfAbsent(thumbKey,
+                                k -> new java.util.ArrayList<>())
+                                .add(new Object[]{
+                                    new java.lang.ref.WeakReference<>(image),
+                                    new java.lang.ref.WeakReference<>(iconView)});
+                    }
+                }
                 return;
             }
             Discovery.Found ep = endpoint;
-            thumbs.execute(() -> {
+            (f.isVideo ? videoThumbs : thumbs).execute(() -> {
               try {
-                // Stale-skip: fast scroll queues tiles nobody sees;
-                // dropping far-off ones keeps the pool on visible
-                // cells. Rebind on scroll-back re-requests.
-                if (!prefetch) {
+                // Stale-skip prefetch only; a targeted cell still
+                // tagged with this key is on screen, always load it.
+                if (prefetch) {
                     int first = grid.getFirstVisiblePosition();
                     int last = grid.getLastVisiblePosition();
                     if (last >= first && (position < first - 6
@@ -1484,13 +1560,8 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 }
                 Bitmap bmp = null;
                 if (f.isVideo) {
-                    // Helper cannot decode video (501 by design);
-                    // grab a frame on the phone via Range streaming,
-                    // disk-cached.
                     bmp = VideoThumb.load(GetActivity.this, ep, prefs, f);
                 } else {
-                    // Disk cache first: reopening Get/folder must not
-                    // re-download every thumbnail over Wi-Fi.
                     java.io.File cacheFile = imageCacheFile(thumbKey);
                     byte[] jpeg = null;
                     if (cacheFile != null && cacheFile.isFile()
@@ -1500,42 +1571,98 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                                     cacheFile.toPath());
                         } catch (Exception ignored) { jpeg = null; }
                     }
+                    if (jpeg != null) {
+                        bmp = decodeThumb(jpeg);
+                        if (bmp == null) {
+                            // Corrupt/partial disk cache: drop and
+                            // refetch in the SAME attempt (was: fail
+                            // permanently, black cell).
+                            cacheFile.delete();
+                            jpeg = null;
+                        }
+                    }
                     if (jpeg == null) {
                         jpeg = thumbClientFor(ep).thumbnail(f.path);
-                        if (jpeg != null && cacheFile != null) {
+                        if (jpeg != null) bmp = decodeThumb(jpeg);
+                        if (bmp != null && cacheFile != null) {
+                            // Atomic cache write: a killed write must
+                            // not leave a half jpeg for next open.
                             try {
-                                java.nio.file.Files.write(
-                                        cacheFile.toPath(), jpeg);
+                                java.io.File tmp = new java.io.File(
+                                        cacheFile.getParentFile(),
+                                        cacheFile.getName() + ".tmp");
+                                java.nio.file.Files.write(tmp.toPath(), jpeg);
+                                if (!tmp.renameTo(cacheFile)) tmp.delete();
                             } catch (Exception ignored) {}
                         }
                     }
-                    bmp = jpeg == null ? null : decodeThumb(jpeg);
-                    if (bmp == null && cacheFile != null) cacheFile.delete();
+                    if (bmp == null && (f.size <= 0 || f.size <= 30_000_000L)) {
+                        // Helper cannot thumb webp/bmp/heic (501):
+                        // phone-decode the original, sampled to grid
+                        // size, instead of a forever-black tile.
+                        try (java.io.InputStream in = thumbClientFor(ep)
+                                .openDownload(f.path, 0)) {
+                            java.io.ByteArrayOutputStream bos =
+                                    new java.io.ByteArrayOutputStream();
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = in.read(buf)) != -1
+                                    && bos.size() <= 30_000_000) {
+                                bos.write(buf, 0, n);
+                            }
+                            if (bos.size() <= 30_000_000) {
+                                bmp = decodeThumb(bos.toByteArray());
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+                java.util.List<Object[]> waiters;
+                synchronized (thumbWaiters) {
+                    waiters = thumbWaiters.remove(thumbKey);
                 }
                 if (bmp == null) {
-                    thumbFailed.add(thumbKey);
-                    if (image != null) {
-                        main.post(() -> {
-                            if (thumbKey.equals(image.getTag())
-                                    && iconView != null) {
-                                iconView.setVisibility(View.VISIBLE);
-                            }
-                        });
-                    }
-                    return;
-                }
-                cache.put(thumbKey, bmp);
-                if (image != null) {
-                    Bitmap shown = bmp;
+                    noteThumbFailure(thumbKey);
+                    // Placeholder icon stays visible: never plain black.
                     main.post(() -> {
-                        if (thumbKey.equals(image.getTag())) {
-                            image.setImageBitmap(shown);
-                            if (iconView != null) {
-                                iconView.setVisibility(View.GONE);
+                        if (image != null && thumbKey.equals(image.getTag())
+                                && iconView != null) {
+                            iconView.setVisibility(View.VISIBLE);
+                        }
+                        if (waiters != null) for (Object[] w : waiters) {
+                            ImageView iv = (ImageView)
+                                    ((java.lang.ref.WeakReference<?>) w[0]).get();
+                            View ic = (View)
+                                    ((java.lang.ref.WeakReference<?>) w[1]).get();
+                            if (iv != null && ic != null
+                                    && thumbKey.equals(iv.getTag())) {
+                                ic.setVisibility(View.VISIBLE);
                             }
                         }
                     });
+                    return;
                 }
+                thumbRetryAt.remove(thumbKey);
+                thumbAttempts.remove(thumbKey);
+                cache.put(thumbKey, bmp);
+                Bitmap shown = bmp;
+                main.post(() -> {
+                    if (image != null && thumbKey.equals(image.getTag())) {
+                        image.setImageBitmap(shown);
+                        if (iconView != null) {
+                            iconView.setVisibility(View.GONE);
+                        }
+                    }
+                    if (waiters != null) for (Object[] w : waiters) {
+                        ImageView iv = (ImageView)
+                                ((java.lang.ref.WeakReference<?>) w[0]).get();
+                        View ic = (View)
+                                ((java.lang.ref.WeakReference<?>) w[1]).get();
+                        if (iv != null && thumbKey.equals(iv.getTag())) {
+                            iv.setImageBitmap(shown);
+                            if (ic != null) ic.setVisibility(View.GONE);
+                        }
+                    }
+                });
               } finally {
                 thumbInFlight.remove(thumbKey);
               }
@@ -1609,7 +1736,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 folderTile.setBackground(Ui.buttonBackground(GetActivity.this,
                         android.graphics.Color.rgb(18, 18, 18),
                         android.graphics.Color.rgb(42, 42, 42),
-                        Ui.GLASS_BORDER, 0));
+                        android.graphics.Color.rgb(52, 52, 52), 0)); // grid cell: flat, never glass
                 int pad = Ui.dp(GetActivity.this, 14);
                 folderTile.setPadding(pad, pad, pad, pad);
                 folderTile.addView(Icons.view(GetActivity.this,
@@ -1698,7 +1825,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 cell.addView(freshIcon, 1, iconLp);
             }
             final View iconView = freshIcon;
-            iconView.setVisibility(isImage && !isFolderCell ? View.GONE : View.VISIBLE);
+            iconView.setVisibility(View.VISIBLE); // placeholder until thumb lands, never black
 
             // Cache key carries size+mtime: a replaced file at the
             // same path never shows the old thumbnail.
@@ -1711,6 +1838,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 iconView.setVisibility(View.GONE);
             } else {
                 if (!sameCell) image.setImageBitmap(null);
+                iconView.setVisibility(View.VISIBLE);
                 if ((isImage || f.isVideo) && !isFolderCell) {
                     requestThumb(f, image, iconView, position, false);
                 }
@@ -1718,6 +1846,6 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             return cell;
         }
 
-        void shutdown() { thumbs.shutdownNow(); }
+        void shutdown() { thumbs.shutdownNow(); videoThumbs.shutdownNow(); }
     }
 }

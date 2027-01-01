@@ -334,13 +334,17 @@ public final class HelperClient {
                 || n.endsWith(".heic") || n.endsWith(".heif");
     }
 
-    /** GET /v1/thumb?path=&w=256 -> JPEG bytes, or null (501 for video/other).
-     *  256px covers a ~120dp grid cell at 2x; smaller = faster helper
-     *  encode, less Wi-Fi, cheaper phone decode (lag fix). */
-    public byte[] thumbnail(String path) {
+    /** GET /v1/thumb?path=&w= -> JPEG bytes, or null (501 for video/other).
+     *  Grid default 512px (v1.3.19, Asif: quality very low): a 3-col
+     *  cell is ~360px on a 1080p phone, so 256 was upscaled blurry.
+     *  Preview progressive first paint asks 1024. */
+    public byte[] thumbnail(String path) { return thumbnail(path, 768); }
+
+    public byte[] thumbnail(String path, int width) {
         HttpsURLConnection conn = null;
         try {
-            conn = open("GET", "/v1/thumb?w=256&path=" + URLEncoder.encode(path, "UTF-8"));
+            conn = open("GET", "/v1/thumb?w=" + width + "&path="
+                    + URLEncoder.encode(path, "UTF-8"));
             conn.setReadTimeout(8000);
             if (conn.getResponseCode() != 200) return null;
             try (InputStream in = conn.getInputStream();

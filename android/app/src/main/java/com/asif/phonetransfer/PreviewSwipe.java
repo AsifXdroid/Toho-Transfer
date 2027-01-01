@@ -39,9 +39,11 @@ final class PreviewSwipe {
     private View neighbour;
     private int neighbourDir;
     private ValueAnimator animator;
+    private Runnable pendingEnd;
 
     PreviewSwipe(View page, Callback callback) {
         this.page = page;
+        page.setBackgroundColor(android.graphics.Color.BLACK);
         this.callback = callback;
         touchSlop = ViewConfiguration.get(page.getContext())
                 .getScaledTouchSlop();
@@ -57,7 +59,9 @@ final class PreviewSwipe {
     boolean handle(MotionEvent e, boolean enabled) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                cancelAnimation();
+                // New touch mid-slide: finish the slide instantly instead
+                // of freezing both pages half-overlapping (ghost/flicker).
+                finishAnimationNow();
                 downX = e.getX();
                 downY = e.getY();
                 dragX = 0;
@@ -84,6 +88,9 @@ final class PreviewSwipe {
                     horizontal = true;
                 }
                 dragX = dx;
+                // Hardware layers for the slide: large bitmaps redrawn
+                // in software each frame read as flicker/jank.
+                page.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                 applyDrag(dx);
                 return true;
             case MotionEvent.ACTION_UP:
@@ -127,7 +134,16 @@ final class PreviewSwipe {
             neighbour = callback.makeNeighbour(dir);
             if (neighbour != null && page.getParent() instanceof ViewGroup) {
                 ViewGroup parent = (ViewGroup) page.getParent();
-                parent.addView(neighbour, makeParams());
+                // Opaque black, positioned BEFORE it is added, and BELOW
+                // the current page: only current+neighbour, clipped to
+                // the stage, never a transparent overlap ghost.
+                neighbour.setBackgroundColor(android.graphics.Color.BLACK);
+                neighbour.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                neighbour.setTranslationX(dir * width + dx);
+                parent.setClipChildren(true);
+                parent.setClipToPadding(true);
+                int at = parent.indexOfChild(page);
+                parent.addView(neighbour, Math.max(0, at), makeParams());
             }
         }
         if (neighbour == null) {
@@ -153,9 +169,11 @@ final class PreviewSwipe {
                 && (Math.abs(dragX) > width * 0.25f || fling > 900f);
         if (commit) {
             animateTo(-dir * width, () -> {
+                // Commit first: activity rebuilds the stage in the same
+                // frame, so the old page never flashes back at x=0.
+                callback.commit(dir);
                 removeNeighbour();
                 page.setTranslationX(0);
-                callback.commit(dir);
             });
         } else {
             boolean atEdge = neighbour == null
@@ -170,7 +188,8 @@ final class PreviewSwipe {
     }
 
     private void animateTo(float target, Runnable end) {
-        cancelAnimation();
+        finishAnimationNow();
+        pendingEnd = end;
         final float from = page.getTranslationX();
         final View n = neighbour;
         final int dir = neighbourDir;
@@ -179,6 +198,7 @@ final class PreviewSwipe {
         if (duration == 0) {
             page.setTranslationX(target);
             if (n != null) n.setTranslationX(dir * width + target);
+            pendingEnd = null;
             end.run();
             return;
         }
@@ -199,15 +219,23 @@ final class PreviewSwipe {
         animator.start();
     }
 
-    private void cancelAnimation() {
+    /** Cancel any running slide and run its end state once, now. */
+    private void finishAnimationNow() {
         if (animator != null) {
             animator.removeAllListeners();
             animator.cancel();
             animator = null;
         }
+        Runnable end = pendingEnd;
+        pendingEnd = null;
+        if (end != null) end.run();
     }
 
     private void removeNeighbour() {
+        page.setLayerType(View.LAYER_TYPE_NONE, null);
+        if (neighbour != null) {
+            neighbour.setLayerType(View.LAYER_TYPE_NONE, null);
+        }
         if (neighbour != null && neighbour.getParent() instanceof ViewGroup) {
             ((ViewGroup) neighbour.getParent()).removeView(neighbour);
         }

@@ -113,8 +113,7 @@ public final class SendActivity extends Activity implements TransferService.UiLi
                 togglePick(position, view);
             } else {
                 dismissHint();
-                Ui.tick(view);
-                openPreview(position);
+                openPreview(position, view);
             }
         });
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
@@ -230,6 +229,7 @@ public final class SendActivity extends Activity implements TransferService.UiLi
 
     @Override protected void onResume() {
         super.onResume();
+        Ui.refreshGlass(this);
         TransferService.setUiListener(this);
         destPath = prefs.lastDestFolder(); // may have changed in Settings
         transferUi.refresh();
@@ -420,7 +420,7 @@ public final class SendActivity extends Activity implements TransferService.UiLi
             titlePill.setVisibility(selecting ? View.GONE : View.VISIBLE);
         }
         if (countPill != null) {
-            Ui.setTopPillLabel(countPill, selected.size() + " selected");
+            Ui.rollCountPill(countPill, selected.size());
             countPill.setVisibility(selecting ? View.VISIBLE : View.GONE);
         }
         selectAllButton.setVisibility(
@@ -483,9 +483,6 @@ public final class SendActivity extends Activity implements TransferService.UiLi
                 Ui.setTopPillLabel(folderButton, destLabel(effectiveDest()));
                 folderButton.setContentDescription("Destination folder: "
                         + destLabel(effectiveDest()) + ". Tap to change.");
-                if (pillShownCount != selected.size() && countPill != null) {
-                    Ui.tick(countPill);
-                }
             }
             pillShownCount = selected.size();
         }
@@ -526,7 +523,7 @@ public final class SendActivity extends Activity implements TransferService.UiLi
 
     /** Tap opens the full-screen preview; selection syncs back by result,
      *  grid position/selection untouched while away. */
-    private void openPreview(int position) {
+    private void openPreview(int position, View cell) {
         if (position < 0 || position >= items.size()) return;
         // Window around the tap: swipe neighbours without pushing a
         // huge album through the intent (binder limit).
@@ -558,8 +555,10 @@ public final class SendActivity extends Activity implements TransferService.UiLi
         intent.putExtra(LocalPreviewActivity.EXTRA_DEST,
                 explicit ? destOverride : autoDest(kind));
         intent.putExtra(LocalPreviewActivity.EXTRA_DEST_EXPLICIT, explicit);
-        startActivityForResult(intent, REQ_PREVIEW);
-        Ui.transitionForward(this);
+        if (!Ui.startSharedPreview(this, intent, cell, REQ_PREVIEW)) {
+            startActivityForResult(intent, REQ_PREVIEW);
+            Ui.transitionForward(this);
+        }
     }
 
     // ---- sending -------------------------------------------------------------------
@@ -897,8 +896,8 @@ public final class SendActivity extends Activity implements TransferService.UiLi
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.hairline(this, Ui.GLASS, 999));
-        card.setElevation(Ui.dp(this, 10));
+        card.setBackground(Ui.glass(this, 999)); // Sent strip: fake glass
+        card.setElevation(Ui.dp(this, 3));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -951,7 +950,7 @@ public final class SendActivity extends Activity implements TransferService.UiLi
             boolean nowExpanded = expanded.getVisibility() != View.VISIBLE;
             if (nowExpanded) Ui.expandView(expanded);
             else Ui.collapseView(expanded);
-            card.setBackground(Ui.hairline(this, Ui.GLASS, nowExpanded ? 20 : 999));
+            card.setBackground(Ui.glass(this, nowExpanded ? 20 : 999));
             header.removeViewAt(2);
             View fresh = Icons.view(this,
                     nowExpanded ? Icons.Kind.CHEVRON_UP : Icons.Kind.CHEVRON_DOWN,
