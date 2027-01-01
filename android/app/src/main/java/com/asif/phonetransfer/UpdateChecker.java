@@ -256,7 +256,8 @@ public final class UpdateChecker {
         a.startActivity(i);
     }
 
-    /** Plain update-available sheet: Update + Ignore. Main thread. */
+    /** Update sheet: Update + Not now only. Not now = do not nag
+     *  about this version again (Settings check still shows it). */
     public static void showUpdateSheet(Activity a, Result res,
                                        Runnable onDownload, Runnable onIgnore) {
         Ui.resultSheet(a, "Update available",
@@ -264,7 +265,7 @@ public final class UpdateChecker {
                         + res.currentVersion + ".",
                 "Pairing and files stay as they are.",
                 "Update", onDownload,
-                "Ignore", onIgnore, null);
+                "Not now", onIgnore, null, false);
     }
 
     /**
@@ -296,7 +297,7 @@ public final class UpdateChecker {
                     Ui.resultSheet(a, "Download cancelled",
                             "Nothing was installed. You can update any time "
                                     + "from Settings, Check for updates.",
-                            null, "OK", () -> {}, null);
+                            null, "OK", () -> {}, null, false);
                 } else {
                     Ui.resultSheet(a, "Download did not finish",
                             "Check the internet connection, then try again "

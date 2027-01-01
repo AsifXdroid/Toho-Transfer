@@ -1646,11 +1646,33 @@ public final class Ui {
                 null, null, details);
     }
 
+    public static void resultSheet(Activity a, String title, String body,
+                                   String safeLine, String primaryLabel,
+                                   Runnable primaryAction, String details,
+                                   boolean showClose) {
+        resultSheet(a, title, body, safeLine, primaryLabel, primaryAction,
+                null, null, details, showClose);
+    }
+
     /** Every error: what happened + concrete next actions, never OK-only. */
     public static void resultSheet(Activity a, String title, String body,
                                    String safeLine, String primaryLabel,
                                    Runnable primaryAction, String secondaryLabel,
                                    Runnable secondaryAction, String details) {
+        resultSheet(a, title, body, safeLine, primaryLabel, primaryAction,
+                secondaryLabel, secondaryAction, details, true);
+    }
+
+    /**
+     * showClose=false when a pill already only dismisses (Keep, Skip,
+     * Got it, Not now): one dismiss button, never two doing the same
+     * work (Asif, 2027-01-02).
+     */
+    public static void resultSheet(Activity a, String title, String body,
+                                   String safeLine, String primaryLabel,
+                                   Runnable primaryAction, String secondaryLabel,
+                                   Runnable secondaryAction, String details,
+                                   boolean showClose) {
         Dialog d = bottomDialog(a);
         LinearLayout shell = sheetShell(a);
         addFull(shell, title(a, title, 22));
@@ -1714,9 +1736,11 @@ public final class Ui {
             addFull(shell, detailsRow);
             addFull(shell, detailText);
         }
-        TextView close = quietAction(a, primaryLabel == null ? "OK" : "Not now", MUTED);
-        close.setOnClickListener(v -> d.dismiss());
-        addFull(shell, close);
+        if (showClose) {
+            TextView close = quietAction(a, primaryLabel == null ? "OK" : "Not now", MUTED);
+            close.setOnClickListener(v -> d.dismiss());
+            addFull(shell, close);
+        }
         showSheet(a, d, shell);
     }
 

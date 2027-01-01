@@ -263,7 +263,7 @@ public final class SettingsActivity extends Activity {
                     Ui.resultSheet(this, "You are up to date",
                             "Toho Transfer " + finalRes.currentVersion
                                     + " is the latest version.",
-                            null, "OK", () -> {}, null);
+                            null, "OK", () -> {}, null, false);
                 } else if (manual) {
                     Ui.resultSheet(this, "Could not check for updates",
                             "no-release".equals(finalError)

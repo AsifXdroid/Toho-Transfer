@@ -19,7 +19,7 @@ sed 's|<manifest |<manifest package="com.asif.phonetransfer" |' \
   --manifest build/manual/AndroidManifest.xml \
   --java build/manual/gen \
   --min-sdk-version 29 --target-sdk-version 34 \
-  --version-code 26 --version-name 1.3.22 \
+  --version-code 27 --version-name 1.3.23 \
   build/manual/res.zip
 find app/src/main/java build/manual/gen -name '*.java' > build/manual/sources.txt
 javac -encoding UTF-8 -source 11 -target 11 -classpath "$ANDROID_JAR" \

@@ -1105,7 +1105,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                                     updateCount();
                                     startDownload();
                                 },
-                                "Keep on laptop", () -> {}, null);
+                                "Keep on laptop", () -> {}, null, false);
                     }
                 });
     }
@@ -1259,7 +1259,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                         }
                     }
                 }),
-                "Keep", () -> {}, null);
+                "Keep", () -> {}, null, false);
     }
 
     // ---- downloading ------------------------------------------------------------------

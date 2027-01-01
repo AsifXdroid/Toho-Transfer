@@ -795,7 +795,7 @@ public final class SendActivity extends Activity implements TransferService.UiLi
                             + ", so nothing was sent again.",
                     null,
                     "Send anyway", () -> resend(duplicates, true),
-                    "Skip", () -> {}, null);
+                    "Skip", () -> {}, null, false);
         } else if (notes.length() > 0) {
             Ui.resultSheet(this, "Sent, with a note", notes.toString().trim(),
                     "Your files are safe on the laptop.",
@@ -875,7 +875,8 @@ public final class SendActivity extends Activity implements TransferService.UiLi
             }
         }
         Ui.resultSheet(this, title, list.toString(), safe,
-                primary, primaryAction, secondary, secondaryAction, details);
+                primary, primaryAction, secondary, secondaryAction, details,
+                !"file".equals(kind));
     }
 
     private void resend(List<TransferJob.Result> itemsToResend, boolean force) {

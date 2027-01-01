@@ -1010,7 +1010,7 @@ public final class MainActivity extends Activity implements TransferService.UiLi
                             "The laptop forgot this phone and is showing a "
                                     + "new pairing code. Type that code here "
                                     + "to connect again.",
-                            null, "Got it", () -> {}, null);
+                            null, "Got it", () -> {}, null, false);
                 } else {
                     Ui.resultSheet(this, "Disconnected on this phone",
                             "The laptop could not be reached, so it may "
@@ -1019,7 +1019,7 @@ public final class MainActivity extends Activity implements TransferService.UiLi
                                     + "get a new code — or \"Forget paired "
                                     + "phone\" to remove this phone there.",
                             "Files already on the laptop stay there.",
-                            "Got it", () -> {}, null);
+                            "Got it", () -> {}, null, false);
                 }
             });
         });

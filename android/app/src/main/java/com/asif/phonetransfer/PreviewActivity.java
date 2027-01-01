@@ -1133,7 +1133,7 @@ public final class PreviewActivity extends Activity {
                 "Open with another app",
                 () -> { noAudioShown = false; openExternal(); },
                 "Watch without sound", () -> {},
-                null);
+                null, false);
     }
 
     private void showError(String title, String body, boolean offerSave) {
