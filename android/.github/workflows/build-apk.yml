@@ -1,0 +1,50 @@
+# Phone Transfer — Android debug APK build.
+#
+# IMPORTANT: GitHub only runs workflows from the REPO ROOT .github/workflows/.
+# This file lives in android/.github/ in the local tree (the android builder
+# was scoped to android/ only). When the repo is created/pushed, copy this
+# file to <repo-root>/.github/workflows/build-apk.yml — the paths below
+# already assume the repo root contains android/ and helper/.
+# Nothing has been pushed; this workflow is ready, not active.
+
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Build debug APK (no daemon)
+        run: ./gradlew assembleDebug --no-daemon --console=plain
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneTransfer-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
