@@ -1,0 +1,40 @@
+# Build outputs — releases are built by GitHub Actions, never committed
+*.apk
+*.aab
+*.exe
+*.AppImage
+dist/
+helper/dist/
+android/build/
+android/app/build/
+android/.gradle/
+.gradle/
+build/
+
+# Local machine state
+local.properties
+android/local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Secrets / signing — never commit
+*.keystore
+*.jks
+*.pem
+*.key
+.env
+.env.*
+credentials*
+*secret*
+
+# Pairing / helper runtime state
+pairing-code.txt
+.phonetransfer/
+PhoneTransfer/
+
+# OS noise
+.DS_Store
+Thumbs.db
