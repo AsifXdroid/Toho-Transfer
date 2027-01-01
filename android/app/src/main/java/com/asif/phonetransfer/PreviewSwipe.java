@@ -2,7 +2,6 @@ package com.asif.phonetransfer;
 
 import android.animation.ValueAnimator;
 import android.view.MotionEvent;
-import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -32,8 +31,12 @@ final class PreviewSwipe {
     private final View page;
     private final Callback callback;
     private final int touchSlop;
-    private VelocityTracker velocity;
+    // Raw (screen) coordinates ONLY. View-relative getX() shifts as
+    // the page itself translates, so dx cancelled itself out: page
+    // followed finger, coords jumped back, page snapped home, loop
+    // = the swipe jitter in Asif's 2027-01-02 video.
     private float downX, downY, dragX;
+    private float lastRawX; private long lastMoveAt; private float velocityX;
     private boolean dragging;
     private boolean horizontal; // direction decided for this gesture
     private View neighbour;
@@ -62,23 +65,25 @@ final class PreviewSwipe {
                 // New touch mid-slide: finish the slide instantly instead
                 // of freezing both pages half-overlapping (ghost/flicker).
                 finishAnimationNow();
-                downX = e.getX();
-                downY = e.getY();
-                dragX = 0;
+                downX = lastRawX = e.getRawX();
+                downY = e.getRawY();
+                dragX = 0; velocityX = 0; lastMoveAt = e.getEventTime();
                 dragging = false;
                 horizontal = false;
-                if (velocity != null) velocity.recycle();
-                velocity = VelocityTracker.obtain();
-                velocity.addMovement(e);
                 return false;
             case MotionEvent.ACTION_MOVE:
-                if (velocity != null) velocity.addMovement(e);
+                long now = e.getEventTime();
+                if (now > lastMoveAt) {
+                    float v = (e.getRawX() - lastRawX) * 1000f / (now - lastMoveAt);
+                    velocityX = velocityX * 0.7f + v * 0.3f; // smoothed px/s
+                }
+                lastRawX = e.getRawX(); lastMoveAt = now;
                 if (!enabled || e.getPointerCount() > 1) {
                     if (dragging) springBack(false);
                     return dragging;
                 }
-                float dx = e.getX() - downX;
-                float dy = e.getY() - downY;
+                float dx = e.getRawX() - downX;
+                float dy = e.getRawY() - downY;
                 if (!dragging) {
                     if (Math.abs(dx) < touchSlop
                             || Math.abs(dx) < Math.abs(dy)) {
@@ -86,30 +91,24 @@ final class PreviewSwipe {
                     }
                     dragging = true;
                     horizontal = true;
+                    // Hardware layer once per drag, not per MOVE
+                    // (toggling it every event forces layer rebuilds).
+                    page.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                    // Anchor at slop crossing so page does not jump.
+                    downX = e.getRawX() - Math.signum(dx) * touchSlop;
+                    dx = e.getRawX() - downX;
                 }
                 dragX = dx;
-                // Hardware layers for the slide: large bitmaps redrawn
-                // in software each frame read as flicker/jank.
-                page.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                 applyDrag(dx);
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 boolean wasDragging = dragging;
                 if (dragging) {
-                    float vx = 0;
-                    if (velocity != null && e.getActionMasked()
-                            == MotionEvent.ACTION_UP) {
-                        velocity.addMovement(e);
-                        velocity.computeCurrentVelocity(1000);
-                        vx = velocity.getXVelocity();
-                    }
+                    float vx = e.getActionMasked()
+                            == MotionEvent.ACTION_UP ? velocityX : 0;
                     release(vx, e.getActionMasked()
                             == MotionEvent.ACTION_CANCEL);
-                }
-                if (velocity != null) {
-                    velocity.recycle();
-                    velocity = null;
                 }
                 dragging = false;
                 return wasDragging;
@@ -128,6 +127,14 @@ final class PreviewSwipe {
         int width = page.getWidth();
         if (width <= 0) return;
         int dir = dx < 0 ? 1 : -1; // drag left = next
+        if (neighbour != null && neighbourDir != dir
+                && Math.abs(dx) < touchSlop * 2) {
+            // Tiny reversal: keep the same neighbour, no remove/add
+            // layout churn mid-drag.
+            page.setTranslationX(dx);
+            neighbour.setTranslationX(neighbourDir * width + dx);
+            return;
+        }
         if (neighbour == null || neighbourDir != dir) {
             removeNeighbour();
             neighbourDir = dir;
@@ -194,7 +201,9 @@ final class PreviewSwipe {
         final View n = neighbour;
         final int dir = neighbourDir;
         final int width = Math.max(1, page.getWidth());
-        long duration = Ui.dur(page.getContext(), 250);
+        float remain = Math.abs(target - from) / width;
+        long duration = Ui.dur(page.getContext(),
+                Math.max(90, Math.round(250 * remain)));
         if (duration == 0) {
             page.setTranslationX(target);
             if (n != null) n.setTranslationX(dir * width + target);
