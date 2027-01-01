@@ -1,0 +1,32 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.asif.phonetransfer'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.asif.phonetransfer'
+        minSdk 29
+        targetSdk 34
+        versionCode 18
+        versionName '1.3.14'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // No signing config in V1 local build: release APK is unsigned.
+            // Debug APK is the one to install for the first real test.
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Intentionally empty: Android framework only, no AndroidX, no third-party deps.
+dependencies {
+}
