@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Toho Transfer
+Comment=Send and get files between your phone and this laptop
+Exec=TohoTransfer-Laptop
+Icon=toho-transfer
+Categories=Network;FileTransfer;
+Terminal=false
+StartupNotify=false

@@ -334,12 +334,14 @@ public final class HelperClient {
                 || n.endsWith(".heic") || n.endsWith(".heif");
     }
 
-    /** GET /v1/thumb?path=&w=320 -> JPEG bytes, or null (501 for video/other). */
+    /** GET /v1/thumb?path=&w=256 -> JPEG bytes, or null (501 for video/other).
+     *  256px covers a ~120dp grid cell at 2x; smaller = faster helper
+     *  encode, less Wi-Fi, cheaper phone decode (lag fix). */
     public byte[] thumbnail(String path) {
         HttpsURLConnection conn = null;
         try {
-            conn = open("GET", "/v1/thumb?w=320&path=" + URLEncoder.encode(path, "UTF-8"));
-            conn.setReadTimeout(15000);
+            conn = open("GET", "/v1/thumb?w=256&path=" + URLEncoder.encode(path, "UTF-8"));
+            conn.setReadTimeout(8000);
             if (conn.getResponseCode() != 200) return null;
             try (InputStream in = conn.getInputStream();
                  ByteArrayOutputStream bos = new ByteArrayOutputStream()) {

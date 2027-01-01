@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- System splash: bar, then stem, green arrowhead lands last. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/splash_mark">
+    <target android:name="bar" android:animation="@animator/splash_bar" />
+    <target android:name="stem" android:animation="@animator/splash_stem" />
+    <target android:name="arrow" android:animation="@animator/splash_arrow" />
+</animated-vector>

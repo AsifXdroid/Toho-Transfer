@@ -1,0 +1,6 @@
+#!/bin/sh
+# Minimal Gradle wrapper launcher (standard `gradle wrapper` script could not be
+# generated in the build sandbox; running `gradle wrapper` once on a normal
+# machine replaces this with the stock script — behaviour is the same).
+APP_HOME=$(cd "$(dirname "$0")" && pwd)
+exec java -jar "$APP_HOME/gradle/wrapper/gradle-wrapper.jar" "$@"

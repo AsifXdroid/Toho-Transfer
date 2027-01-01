@@ -346,6 +346,16 @@ public final class PreviewActivity extends Activity {
     private Bitmap loadBitmap(int at) {
         try {
             String name = at < names.length ? names[at] : paths[at];
+            if (HelperClient.isVideoName(name)) {
+                // Swipe neighbour for a video: same phone-side frame
+                // grab as the Get grid (helper thumb is 501 for video).
+                HelperClient.RemoteFile rf = new HelperClient.RemoteFile();
+                rf.name = name; rf.path = paths[at]; rf.isVideo = true;
+                if (at < sizes.length) rf.size = sizes[at];
+                Discovery.Found ep = new Discovery.Found();
+                ep.host = host; ep.port = port;
+                return VideoThumb.load(this, ep, prefs, rf);
+            }
             if (!HelperClient.isImageName(name)) {
                 byte[] thumb = client().thumbnail(paths[at]);
                 return thumb == null ? null

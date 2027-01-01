@@ -1,0 +1,4 @@
+// Top-level build file. Framework-only app: no AndroidX, no third-party deps.
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

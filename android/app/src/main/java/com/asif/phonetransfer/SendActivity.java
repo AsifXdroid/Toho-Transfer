@@ -310,10 +310,12 @@ public final class SendActivity extends Activity implements TransferService.UiLi
                 selected.retainAll(uriKeys(loaded));
                 if (adapter == null) {
                     adapter = new AlbumAdapter(this, items, selected);
+                    adapter.attachGrid(grid);
                     grid.setAdapter(adapter);
                 } else {
                     adapter.notifyDataSetChanged();
                 }
+                adapter.prefetchRange(0, 18);
                 if (items.isEmpty()) {
                     statusText.setText("No photos or videos found. If you did not "
                             + "allow photo permission, allow it in Settings, under "

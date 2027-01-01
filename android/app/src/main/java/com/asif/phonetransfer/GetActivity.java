@@ -91,8 +91,19 @@ public final class GetActivity extends Activity implements TransferService.UiLis
     private final Map<String, CachedListing> listingCache = new HashMap<>();
     private Set<String> phoneKeysCache;
     private long phoneKeysAtMs;
+    private boolean phoneKeysRunning;
     private String currentPath = "";
+    // Load generation: stale queued folder loads skip the network
+    // entirely instead of serialising behind the current one.
+    private int loadGen;
+    private boolean listingRefreshing;
+    private String lastAppliedPath;
+    private long lastSignature;
+    private boolean lastRunningForPill;
+    private int lastPrefetchFirst = -99;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService phoneKeysIo =
+            Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -260,7 +271,22 @@ public final class GetActivity extends Activity implements TransferService.UiLis
 
 
         hideOnScroll = new Ui.HideOnScroll(topBar);
-        grid.setOnScrollListener(hideOnScroll);
+        grid.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(
+                    android.widget.AbsListView view, int state) {
+                hideOnScroll.onScrollStateChanged(view, state);
+            }
+            @Override public void onScroll(android.widget.AbsListView view,
+                    int first, int visible, int total) {
+                hideOnScroll.onScroll(view, first, visible, total);
+                // Prefetch visible + next row only when the window
+                // actually moved a row; no work per scroll event.
+                if (adapter != null && Math.abs(first - lastPrefetchFirst) >= 3) {
+                    lastPrefetchFirst = first;
+                    adapter.prefetchRange(first, first + visible + 6);
+                }
+            }
+        });
         // First grid row starts below the pills, then scrolls under them.
         topBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
             int pad = b + Ui.dp(this, 10);
@@ -370,8 +396,10 @@ public final class GetActivity extends Activity implements TransferService.UiLis
     @Override protected void onDestroy() {
         Ui.stopPulse(skeleton, skeletonPulse);
         skeletonPulse = null;
+        loadGen++; // queued loads become no-ops
         if (adapter != null) adapter.shutdown();
         io.shutdownNow();
+        phoneKeysIo.shutdownNow();
         super.onDestroy();
     }
 
@@ -426,8 +454,12 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         tab = next;
         renderTabs();
         refilter();
-        if (adapter != null) adapter.notifyDataSetChanged();
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+            adapter.prefetchRange(0, 18);
+        }
         grid.setSelection(0);
+        lastPrefetchFirst = 0;
         updateCount();
     }
 
@@ -471,7 +503,11 @@ public final class GetActivity extends Activity implements TransferService.UiLis
     private void loadList() { loadList(false); }
 
     /** silent = background refresh over a cached listing: no skeleton,
-     *  no status pill, no stagger replay. */
+     *  no status pill, no stagger replay.
+     *  Perf (Asif video lag): listing posts as soon as it arrives —
+     *  the MediaStore duplicate scan no longer blocks it; stale
+     *  queued loads (folder tapped twice) skip the network; an
+     *  unchanged silent refresh does not rebind the grid. */
     private void loadList(boolean silent) {
         if (!prefs.isPaired()) {
             hideLoading();
@@ -480,17 +516,26 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         }
         renderUpChip();
         final String path = currentPath;
+        final int gen = ++loadGen;
         CachedListing cached = listingCache.get(path);
         if (cached != null && !silent) {
             // Instant: show what we have, refresh behind it.
-            applyListing(cached.folders, cached.items, null, path);
+            applyListing(cached.folders, cached.items, path);
             silent = true;
         }
+        listingRefreshing = true;
         if (!silent) showLoading();
+        else if (visibleItems.isEmpty() && visibleFolders.isEmpty()) {
+            // Cached-empty while refreshing: say loading, never flash
+            // "empty" before the refresh confirms it.
+            showStatus("Loading from laptop\u2026");
+        }
         final boolean quiet = silent;
         io.execute(() -> {
+            if (gen != loadGen) return; // superseded while queued
             Exception failure = null;
             for (int attempt = 0; attempt < 2; attempt++) {
+                if (gen != loadGen) return;
                 try {
                     HelperClient client = clientOrDiscover(attempt == 1);
                     List<HelperClient.RemoteFile> all = client.listFiles(
@@ -500,14 +545,16 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                     for (HelperClient.RemoteFile f : all) {
                         if (f.isDir) newFolders.add(f); else files.add(f);
                     }
-                    Set<String> phoneKeys = phoneMediaKeys();
                     main.post(() -> {
-                        if (isFinishing() || !path.equals(currentPath)) return;
+                        if (isFinishing() || gen != loadGen
+                                || !path.equals(currentPath)) return;
+                        listingRefreshing = false;
                         CachedListing entry = new CachedListing();
                         entry.folders = newFolders;
                         entry.items = files;
                         listingCache.put(path, entry);
-                        applyListing(newFolders, files, phoneKeys, path);
+                        applyListing(newFolders, files, path);
+                        schedulePhoneKeys(path, files);
                     });
                     return;
                 } catch (Exception e) {
@@ -517,9 +564,11 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             }
             final Exception e = failure;
             main.post(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || gen != loadGen) return;
+                listingRefreshing = false;
                 hideLoading();
-                if (quiet && !folders.isEmpty() || quiet && !items.isEmpty()) {
+                if (quiet && (!folders.isEmpty() || !items.isEmpty())) {
+                    updateCount();
                     return; // cached listing stays; no error over it
                 }
                 showStatus(TransferEngine.plainMessage(e));
@@ -535,32 +584,56 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         });
     }
 
+    private static long signatureOf(List<HelperClient.RemoteFile> folders,
+            List<HelperClient.RemoteFile> files) {
+        long h = folders.size() * 31L + files.size();
+        for (HelperClient.RemoteFile f : folders) h = mix(h, f);
+        for (HelperClient.RemoteFile f : files) h = mix(h, f);
+        return h;
+    }
+
+    private static long mix(long h, HelperClient.RemoteFile f) {
+        h = h * 1000003L ^ f.path.hashCode();
+        h = h * 1000003L ^ f.size;
+        h = h * 1000003L ^ f.modifiedUnix;
+        return h;
+    }
+
     private void applyListing(List<HelperClient.RemoteFile> newFolders,
-            List<HelperClient.RemoteFile> files, Set<String> phoneKeys,
-            String path) {
+            List<HelperClient.RemoteFile> files, String path) {
+        long signature = signatureOf(newFolders, files);
+        boolean samePath = path.equals(lastAppliedPath);
         folders.clear();
         folders.addAll(newFolders);
         items.clear();
         items.addAll(files);
-        if (phoneKeys != null) {
-            onPhone.clear();
-            for (HelperClient.RemoteFile f : files) {
-                if (phoneKeys.contains(f.name + "|" + f.size)) onPhone.add(f.path);
-            }
-        }
         selected.retainAll(pathsOf(files));
+        hideLoading();
+        if (samePath && signature == lastSignature && adapter != null) {
+            // Silent refresh found nothing new: no rebind, no thumb
+            // flicker, no animation. This was half the folder lag.
+            updateCount();
+            return;
+        }
+        lastAppliedPath = path;
+        lastSignature = signature;
         refilter();
         if (adapter == null) {
             adapter = new RemoteAdapter();
             grid.setAdapter(adapter);
         } else {
-            // No entrance stagger replay on refresh/folder open:
-            // it read as lag (Asif).
             adapter.notifyDataSetChanged();
+            if (!samePath) {
+                // One calm 200ms fade for the whole grid on folder
+                // change; never per-cell stagger replay.
+                Ui.fadeSlideIn(grid, 4, 200, 0);
+            }
         }
-        hideLoading();
+        adapter.prefetchRange(0, 18);
+        lastPrefetchFirst = 0;
         hideOnScroll.show();
-        if (visibleItems.isEmpty() && visibleFolders.isEmpty()) {
+        if (visibleItems.isEmpty() && visibleFolders.isEmpty()
+                && !listingRefreshing) {
             showStatus(emptyTabMessage(path));
         }
         updateCount();
@@ -572,11 +645,35 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         return out;
     }
 
-    /** Full MediaStore scan is expensive on a big gallery: cache it.
-     *  Duplicate tags may lag a minute after a save; finish clears it. */
+    /** Duplicate ("On phone") tags, off the listing path: full
+     *  MediaStore scan on its own thread, cached 5 min, coalesced.
+     *  Listing shows first; tags land a moment later only if changed. */
+    private void schedulePhoneKeys(String path,
+            List<HelperClient.RemoteFile> files) {
+        if (phoneKeysRunning) return;
+        phoneKeysRunning = true;
+        phoneKeysIo.execute(() -> {
+            Set<String> keys = phoneMediaKeys();
+            main.post(() -> {
+                phoneKeysRunning = false;
+                if (isFinishing() || !path.equals(currentPath)) return;
+                Set<String> next = new HashSet<>();
+                for (HelperClient.RemoteFile f : files) {
+                    if (keys.contains(f.name + "|" + f.size)) next.add(f.path);
+                }
+                if (!next.equals(onPhone)) {
+                    onPhone.clear();
+                    onPhone.addAll(next);
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                    updateCount();
+                }
+            });
+        });
+    }
+
     private Set<String> phoneMediaKeys() {
         long now = System.currentTimeMillis();
-        if (phoneKeysCache != null && now - phoneKeysAtMs < 60_000) {
+        if (phoneKeysCache != null && now - phoneKeysAtMs < 300_000) {
             return phoneKeysCache;
         }
         Set<String> keys = new HashSet<>();
@@ -675,7 +772,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         // status pill hides once files are showing.
         if (!loading && (!visibleItems.isEmpty() || !visibleFolders.isEmpty())) {
             statusPill.setVisibility(View.GONE);
-        } else if (!loading && adapter != null) {
+        } else if (!loading && !listingRefreshing && adapter != null) {
             showStatus(emptyTabMessage(currentPath));
         }
         if (tabRow != null) {
@@ -1131,7 +1228,11 @@ public final class GetActivity extends Activity implements TransferService.UiLis
         transferUi.onJobStarted(TransferService.isRunning());
         updateNewFolderButton(); // sheet is up: plus hides under it
         io.execute(() -> {
-            Discovery.Found best = Discovery.best(Discovery.discover(), prefs.helperId());
+            // Reuse the known endpoint; UDP discovery only if unknown
+            // (it was adding seconds before every download).
+            Discovery.Found known = endpoint != null ? endpoint : AppState.lastFound;
+            Discovery.Found best = known != null ? known
+                    : Discovery.best(Discovery.discover(), prefs.helperId());
             main.post(() -> {
                 if (isFinishing()) return;
                 if (transferUi.cancelRequested) { updateCount(); return; }
@@ -1173,7 +1274,13 @@ public final class GetActivity extends Activity implements TransferService.UiLis
 
     @Override public void onProgress(TransferJob.Progress p) {
         transferUi.onProgress(p);
-        updateCount();
+        // updateCount loops the whole listing; progress ticks must
+        // not pay that. Only the Save/Save-next label can change.
+        boolean running = TransferService.isRunning();
+        if (running != lastRunningForPill) {
+            lastRunningForPill = running;
+            updateCount();
+        }
     }
 
     @Override public void onFinished(List<TransferJob.Result> results, TransferJob.Kind kind) {
@@ -1242,18 +1349,31 @@ public final class GetActivity extends Activity implements TransferService.UiLis
 
     private final class RemoteAdapter extends BaseAdapter {
         private final ExecutorService thumbs = Executors.newFixedThreadPool(4);
-        private final Map<String, Bitmap> cache =
-                Collections.synchronizedMap(new HashMap<>());
+        // Byte-bounded memory cache (was: HashMap cleared wholesale
+        // at 300, so every thumb re-downloaded after the clear).
+        private final android.util.LruCache<String, Bitmap> cache =
+                new android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
+                    @Override protected int sizeOf(String key, Bitmap bmp) {
+                        return bmp.getByteCount();
+                    }
+                };
         private final Set<String> thumbInFlight =
+                Collections.synchronizedSet(new HashSet<>());
+        // Tiles whose thumb failed (undecodable video etc.): keep the
+        // drawn icon, do not retry on every rebind. Key includes
+        // size+mtime, so a changed file gets a fresh try.
+        private final Set<String> thumbFailed =
                 Collections.synchronizedSet(new HashSet<>());
         private HelperClient thumbClient;
         private String thumbClientKey;
-        private final boolean[] entered = new boolean[9];
         private android.graphics.drawable.Drawable ring;
         private Map<String, Integer> selectedOrder;
-        private int selectedOrderSize = -1;
-
-        void resetEntrance() { java.util.Arrays.fill(entered, false); }
+        private final Map<Long, String> sizeText = new HashMap<>();
+        private final Map<Long, String> dateText = new HashMap<>();
+        private final java.text.SimpleDateFormat dateFmt =
+                new java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US);
+        private final int iconPx = Ui.dp(GetActivity.this, 34);
+        private final int tagMaxPx = Ui.dp(GetActivity.this, 104);
 
         @Override public int getCount() { return visibleFolders.size() + visibleItems.size(); }
         @Override public Object getItem(int position) {
@@ -1261,6 +1381,166 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                     : visibleItems.get(position - visibleFolders.size());
         }
         @Override public long getItemId(int position) { return position; }
+
+        private String sizeLabel(long size) {
+            String t = sizeText.get(size);
+            if (t == null) {
+                if (sizeText.size() > 512) sizeText.clear();
+                t = Ui.humanSize(size);
+                sizeText.put(size, t);
+            }
+            return t;
+        }
+
+        private String dateLabel(long modifiedUnix) {
+            String t = dateText.get(modifiedUnix);
+            if (t == null) {
+                if (dateText.size() > 512) dateText.clear();
+                t = dateFmt.format(new java.util.Date(modifiedUnix * 1000));
+                dateText.put(modifiedUnix, t);
+            }
+            return t;
+        }
+
+        private void setTextIfChanged(TextView tv, String text) {
+            CharSequence cur = tv.getText();
+            if (cur == null || !text.contentEquals(cur)) tv.setText(text);
+        }
+
+        /** Prefetch thumbs for a position range (visible + next row). */
+        void prefetchRange(int from, int toExclusive) {
+            if (endpoint == null) return;
+            int total = getCount();
+            for (int pos = Math.max(0, from);
+                    pos < Math.min(total, toExclusive); pos++) {
+                if (pos < visibleFolders.size()) continue;
+                HelperClient.RemoteFile f =
+                        visibleItems.get(pos - visibleFolders.size());
+                if (HelperClient.isImageName(f.name) || f.isVideo) {
+                    requestThumb(f, null, null, pos, true);
+                }
+            }
+        }
+
+        private synchronized HelperClient thumbClientFor(Discovery.Found ep) {
+            String key = ep.host + ":" + ep.port;
+            if (thumbClient == null || !key.equals(thumbClientKey)) {
+                thumbClient = new HelperClient(ep.host, ep.port,
+                        prefs.fingerprint(), prefs.token());
+                thumbClientKey = key;
+            }
+            return thumbClient;
+        }
+
+        private java.io.File imageCacheFile(String thumbKey) {
+            try {
+                byte[] digest = java.security.MessageDigest
+                        .getInstance("SHA-256").digest(thumbKey.getBytes("UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                for (byte b : digest) sb.append(String.format("%02x", b));
+                java.io.File dir = new java.io.File(
+                        getCacheDir(), "image-thumbs");
+                if (!dir.exists()) dir.mkdirs();
+                return new java.io.File(dir, sb + ".jpg");
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        /** Decode at grid size, never full-size into memory. */
+        private Bitmap decodeThumb(byte[] jpeg) {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (bounds.outWidth / (opts.inSampleSize * 2) >= 256
+                    && bounds.outHeight / (opts.inSampleSize * 2) >= 256) {
+                opts.inSampleSize *= 2;
+            }
+            return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
+        }
+
+        private void requestThumb(HelperClient.RemoteFile f, ImageView image,
+                View iconView, int position, boolean prefetch) {
+            String thumbKey = VideoThumb.key(f);
+            if (cache.get(thumbKey) != null || thumbFailed.contains(thumbKey)
+                    || endpoint == null || !thumbInFlight.add(thumbKey)) {
+                return;
+            }
+            Discovery.Found ep = endpoint;
+            thumbs.execute(() -> {
+              try {
+                // Stale-skip: fast scroll queues tiles nobody sees;
+                // dropping far-off ones keeps the pool on visible
+                // cells. Rebind on scroll-back re-requests.
+                if (!prefetch) {
+                    int first = grid.getFirstVisiblePosition();
+                    int last = grid.getLastVisiblePosition();
+                    if (last >= first && (position < first - 6
+                            || position > last + 12)) {
+                        return;
+                    }
+                }
+                Bitmap bmp = null;
+                if (f.isVideo) {
+                    // Helper cannot decode video (501 by design);
+                    // grab a frame on the phone via Range streaming,
+                    // disk-cached.
+                    bmp = VideoThumb.load(GetActivity.this, ep, prefs, f);
+                } else {
+                    // Disk cache first: reopening Get/folder must not
+                    // re-download every thumbnail over Wi-Fi.
+                    java.io.File cacheFile = imageCacheFile(thumbKey);
+                    byte[] jpeg = null;
+                    if (cacheFile != null && cacheFile.isFile()
+                            && cacheFile.length() > 0) {
+                        try {
+                            jpeg = java.nio.file.Files.readAllBytes(
+                                    cacheFile.toPath());
+                        } catch (Exception ignored) { jpeg = null; }
+                    }
+                    if (jpeg == null) {
+                        jpeg = thumbClientFor(ep).thumbnail(f.path);
+                        if (jpeg != null && cacheFile != null) {
+                            try {
+                                java.nio.file.Files.write(
+                                        cacheFile.toPath(), jpeg);
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                    bmp = jpeg == null ? null : decodeThumb(jpeg);
+                    if (bmp == null && cacheFile != null) cacheFile.delete();
+                }
+                if (bmp == null) {
+                    thumbFailed.add(thumbKey);
+                    if (image != null) {
+                        main.post(() -> {
+                            if (thumbKey.equals(image.getTag())
+                                    && iconView != null) {
+                                iconView.setVisibility(View.VISIBLE);
+                            }
+                        });
+                    }
+                    return;
+                }
+                cache.put(thumbKey, bmp);
+                if (image != null) {
+                    Bitmap shown = bmp;
+                    main.post(() -> {
+                        if (thumbKey.equals(image.getTag())) {
+                            image.setImageBitmap(shown);
+                            if (iconView != null) {
+                                iconView.setVisibility(View.GONE);
+                            }
+                        }
+                    });
+                }
+              } finally {
+                thumbInFlight.remove(thumbKey);
+              }
+            });
+        }
 
         public View getView(int position, View convertView, ViewGroup parent) {
             boolean isFolderCell = position < visibleFolders.size();
@@ -1295,9 +1575,9 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 cell.addView(image, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 typeIcon = Icons.view(GetActivity.this, Icons.Kind.FILE, 34, Ui.MUTED);
+                typeIcon.setTag(Icons.Kind.FILE);
                 cell.addView(typeIcon, new FrameLayout.LayoutParams(
-                        Ui.dp(GetActivity.this, 34), Ui.dp(GetActivity.this, 34),
-                        Gravity.CENTER));
+                        iconPx, iconPx, Gravity.CENTER));
                 badge = Ui.countBadge(GetActivity.this);
                 FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
                         Ui.dp(GetActivity.this, 24), Ui.dp(GetActivity.this, 24),
@@ -1313,6 +1593,7 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                 markerLp.rightMargin = Ui.dp(GetActivity.this, 6);
                 cell.addView(marker, markerLp);
                 tag = Ui.cellMarker(GetActivity.this, "Already on phone", 10.5f);
+                tag.setMaxWidth(tagMaxPx);
                 FrameLayout.LayoutParams tagLp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                         Gravity.BOTTOM | Gravity.START);
@@ -1360,22 +1641,16 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                         ViewGroup.LayoutParams.MATCH_PARENT));
             }
 
-            // Reset recycled animation state; entrance once per position.
-            cell.animate().cancel();
-            cell.setAlpha(1f); cell.setScaleX(1f); cell.setScaleY(1f);
-            cell.setTranslationY(0f);
-            badge.animate().cancel();
-            badge.setAlpha(1f); badge.setScaleX(1f); badge.setScaleY(1f);
-            if (position < entered.length && !entered[position]) {
-                entered[position] = true;
-                Ui.fadeSlideIn(cell, 8, 220, position * 30L);
-            }
+            // No per-cell entrance stagger (read as lag on folder
+            // open); one grid fade in applyListing is the transition.
+            if (cell.getAlpha() != 1f) cell.setAlpha(1f);
+            if (cell.getTranslationY() != 0f) cell.setTranslationY(0f);
 
-            if (selectedOrder == null || selectedOrderSize != selected.size()) {
+            if (selectedOrder == null
+                    || !selectedOrder.keySet().equals(selected)) {
                 selectedOrder = new HashMap<>();
                 int i = 1;
                 for (String key : selected) selectedOrder.put(key, i++);
-                selectedOrderSize = selected.size();
             }
             Integer orderBox = selectedOrder.get(f.path);
             int order = orderBox == null ? -1 : orderBox - 1;
@@ -1383,45 +1658,40 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             if (ring == null) ring = Ui.selectionRing(GetActivity.this);
             cell.setForeground(isSelected ? ring : null);
             badge.setVisibility(isSelected ? View.VISIBLE : View.GONE);
-            if (isSelected) badge.setText(String.valueOf(order + 1));
+            if (isSelected) setTextIfChanged(badge, String.valueOf(order + 1));
             // ONE small badge per cell, never two overlapping: folder
             // name, or "On phone · size", or just size.
             folderTile.setVisibility(isFolderCell ? View.VISIBLE : View.GONE);
             if (isFolderCell) {
                 marker.setVisibility(View.GONE);
                 tag.setVisibility(View.GONE);
-                folderName.setText(f.name);
-                folderMeta.setText(f.modifiedUnix > 0
-                        ? new java.text.SimpleDateFormat("d MMM yyyy",
-                                java.util.Locale.US).format(
-                                        new java.util.Date(f.modifiedUnix * 1000))
-                        : "");
-                folderMeta.setVisibility(
-                        f.modifiedUnix > 0 ? View.VISIBLE : View.GONE);
+                setTextIfChanged(folderName, f.name);
+                if (f.modifiedUnix > 0) {
+                    setTextIfChanged(folderMeta, dateLabel(f.modifiedUnix));
+                    folderMeta.setVisibility(View.VISIBLE);
+                } else {
+                    folderMeta.setVisibility(View.GONE);
+                }
                 cell.setContentDescription("Folder " + f.name);
             } else if (onPhone.contains(f.path)) {
                 marker.setVisibility(View.GONE);
-                tag.setText("On phone  ·  " + Ui.humanSize(f.size));
+                setTextIfChanged(tag, "On phone  ·  " + sizeLabel(f.size));
                 tag.setVisibility(View.VISIBLE);
             } else {
                 tag.setVisibility(View.GONE);
-                marker.setText(Ui.humanSize(f.size));
+                setTextIfChanged(marker, sizeLabel(f.size));
                 marker.setVisibility(View.VISIBLE);
             }
-            tag.setMaxWidth(Ui.dp(GetActivity.this, 104));
 
             boolean isImage = HelperClient.isImageName(f.name);
             // Swap the drawn type icon when the kind changes on recycle.
             Icons.Kind want = isFolderCell ? Icons.Kind.FOLDER
                     : f.isVideo ? Icons.Kind.VIDEO
                     : isImage ? Icons.Kind.IMAGE : Icons.Kind.FILE;
-            // Only rebuild the drawn icon when the kind actually
-            // changes on recycle (was: new view every bind).
             View freshIcon = cell.getChildAt(1);
             if (freshIcon.getTag() != want) {
                 FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(
-                        Ui.dp(GetActivity.this, 34), Ui.dp(GetActivity.this, 34),
-                        Gravity.CENTER);
+                        iconPx, iconPx, Gravity.CENTER);
                 freshIcon = Icons.view(GetActivity.this, want, 34, Ui.MUTED);
                 freshIcon.setTag(want);
                 cell.removeViewAt(1);
@@ -1430,49 +1700,19 @@ public final class GetActivity extends Activity implements TransferService.UiLis
             final View iconView = freshIcon;
             iconView.setVisibility(isImage && !isFolderCell ? View.GONE : View.VISIBLE);
 
-            image.setTag(f.path);
-            Bitmap cached = cache.get(f.path);
+            // Cache key carries size+mtime: a replaced file at the
+            // same path never shows the old thumbnail.
+            String thumbKey = VideoThumb.key(f);
+            boolean sameCell = thumbKey.equals(image.getTag());
+            image.setTag(thumbKey);
+            Bitmap cached = isFolderCell ? null : cache.get(thumbKey);
             if (cached != null) {
-                image.setImageBitmap(cached);
+                if (!sameCell) image.setImageBitmap(cached);
                 iconView.setVisibility(View.GONE);
             } else {
-                image.setImageBitmap(null);
-                if (isImage && !isFolderCell && endpoint != null
-                        && thumbInFlight.add(f.path)) {
-                    Discovery.Found ep = endpoint;
-                    thumbs.execute(() -> {
-                      try {
-                        // One shared client: TLS session + keep-alive
-                        // pool reused across thumbnails.
-                        String key = ep.host + ":" + ep.port;
-                        if (thumbClient == null || !key.equals(thumbClientKey)) {
-                            thumbClient = new HelperClient(ep.host, ep.port,
-                                    prefs.fingerprint(), prefs.token());
-                            thumbClientKey = key;
-                        }
-                        byte[] jpeg = thumbClient.thumbnail(f.path);
-                        if (jpeg == null) {
-                            main.post(() -> {
-                                if (f.path.equals(image.getTag())) {
-                                    iconView.setVisibility(View.VISIBLE);
-                                }
-                            });
-                            return;
-                        }
-                        Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-                        if (bmp == null) return;
-                        if (cache.size() > 300) cache.clear();
-                        cache.put(f.path, bmp);
-                        main.post(() -> {
-                            if (f.path.equals(image.getTag())) {
-                                image.setImageBitmap(bmp);
-                                iconView.setVisibility(View.GONE);
-                            }
-                        });
-                      } finally {
-                        thumbInFlight.remove(f.path);
-                      }
-                    });
+                if (!sameCell) image.setImageBitmap(null);
+                if ((isImage || f.isVideo) && !isFolderCell) {
+                    requestThumb(f, image, iconView, position, false);
                 }
             }
             return cell;

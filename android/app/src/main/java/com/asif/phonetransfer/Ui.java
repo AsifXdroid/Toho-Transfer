@@ -617,7 +617,12 @@ public final class Ui {
 
     public static void stopPulse(View v, ValueAnimator a) {
         if (a != null) a.cancel();
-        if (v != null) { v.animate().cancel(); v.setAlpha(1f); }
+        if (v != null) {
+            v.animate().cancel(); v.setAlpha(1f);
+            if (v instanceof ViewGroup && ((ViewGroup) v).getChildCount() > 0) {
+                ((ViewGroup) v).getChildAt(0).setAlpha(1f);
+            }
+        }
     }
 
     /**
@@ -628,11 +633,19 @@ public final class Ui {
      * shows/hides it and stops the pulse on hide/destroy.
      */
     public static LinearLayout skeletonGrid(Activity a) {
+        // Root stays fully opaque: pulsing the whole skeleton alpha
+        // let the old grid ghost through during folder opens (Asif
+        // video lag/ghosting). Only the inner cells breathe.
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
         root.setClickable(true); // taps don't fall through to grid
         root.setFocusable(true);
+        LinearLayout cells = new LinearLayout(a);
+        cells.setOrientation(LinearLayout.VERTICAL);
+        root.addView(cells, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         for (int r = 0; r < 5; r++) {
             LinearLayout row = new LinearLayout(a);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -644,7 +657,7 @@ public final class Ui {
                 lp.setMargins(dp(a, 1), dp(a, 1), dp(a, 1), dp(a, 1));
                 row.addView(cell, lp);
             }
-            root.addView(row, new LinearLayout.LayoutParams(
+            cells.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT));
         }
@@ -654,12 +667,17 @@ public final class Ui {
     /** Gentle skeleton breathing; null when animations are off. */
     public static ValueAnimator startSkeletonPulse(final View v) {
         if (v == null || dur(v.getContext(), 900) == 0) return null;
+        // Pulse only the cells container; the opaque root must never
+        // fade or the previous screen shows through (ghosting).
+        final View target = (v instanceof ViewGroup
+                && ((ViewGroup) v).getChildCount() > 0)
+                ? ((ViewGroup) v).getChildAt(0) : v;
         ValueAnimator a = ValueAnimator.ofFloat(1f, 0.55f);
         a.setDuration(dur(v.getContext(), 900));
         a.setRepeatMode(ValueAnimator.REVERSE);
         a.setRepeatCount(ValueAnimator.INFINITE);
         a.setInterpolator(new DecelerateInterpolator());
-        a.addUpdateListener(anim -> v.setAlpha((Float) anim.getAnimatedValue()));
+        a.addUpdateListener(anim -> target.setAlpha((Float) anim.getAnimatedValue()));
         a.start();
         return a;
     }
