@@ -90,7 +90,7 @@ jobs:
 
       - name: Build APK (manual, no Gradle daemon)
         env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
+          ANDROID_HOME: /usr/local/lib/android/sdk
         shell: bash
         run: |
           # Manual script signs with $DEBUG_KEYSTORE (restored above).
