@@ -1,0 +1,184 @@
+name: Release
+
+# Version tag (v1.3.14) or manual run builds:
+#   TohoTransfer-<tag>.apk, TohoTransfer-Laptop.exe,
+#   TohoTransfer-Laptop (Linux), TohoTransfer-Laptop-x86_64.AppImage
+# and attaches them to the GitHub Release for that tag.
+#
+# SIGNING GATE (important): the APK must be signed with the SAME
+# certificate as the app already installed on phones, otherwise
+# Android refuses to install the update over the top and pairing is
+# lost on reinstall. So this workflow refuses to build a release APK
+# unless the ANDROID_SIGNING_KEYSTORE_BASE64 secret is set (base64 of
+# the existing debug keystore, or of a release keystore after a
+# deliberate one-time reinstall). The keystore itself is never in git.
+# Optional secrets: ANDROID_SIGNING_STORE_PASSWORD,
+# ANDROID_SIGNING_KEY_PASSWORD, ANDROID_SIGNING_KEY_ALIAS
+# (defaults match the current debug keystore: android/androiddebugkey).
+# EXPECTED_CERT_SHA256 below pins the current installed cert; change
+# it only together with a planned one-time reinstall.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag, e.g. v1.3.14 (must match android/app/build.gradle versionName)'
+        required: true
+        default: 'v1.3.14'
+      publish:
+        description: 'Attach assets to the GitHub Release for this tag'
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  EXPECTED_CERT_SHA256: '7e726c12a1bb233e92255c42d9cf8b2df6d2e1fbf3b0d874c02dd881f899173f'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve tag and version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          GRADLE_VERSION="$(grep -oP "versionName '\K[^']+" android/app/build.gradle)"
+          if [ "$GRADLE_VERSION" != "$VERSION" ]; then
+            echo "::error::Tag $TAG does not match versionName $GRADLE_VERSION in android/app/build.gradle. Bump versionName/versionCode first, then tag."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Restore signing keystore from secret
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::ANDROID_SIGNING_KEYSTORE_BASE64 secret is not set. Refusing to build a release APK with a throwaway key: Android would refuse to install it over the current app (signature mismatch) and pairing would be lost. Add the existing keystore as a base64 Actions secret, then re-run."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/signing.keystore"
+          echo "DEBUG_KEYSTORE=$RUNNER_TEMP/signing.keystore" >> "$GITHUB_ENV"
+
+      - name: Build APK (manual, no Gradle daemon)
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
+        shell: bash
+        run: |
+          # Manual script signs with $DEBUG_KEYSTORE (restored above).
+          # Store/key passwords default to the debug keystore's; if a
+          # release keystore secret is used, set the password secrets
+          # and update the script defaults together.
+          sh android/scripts/build-apk-manual.sh
+          mkdir -p dist
+          cp android/PhoneTransfer-debug.apk "dist/TohoTransfer-${{ steps.ver.outputs.tag }}.apk"
+
+      - name: Verify APK signing certificate matches installed app
+        shell: bash
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          CERT="$("$BT/apksigner" verify --print-certs "dist/TohoTransfer-${{ steps.ver.outputs.tag }}.apk" | grep -oP 'certificate SHA-256 digest: \K[0-9a-f]+' | head -1)"
+          echo "APK cert: $CERT"
+          if [ "$CERT" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::APK signing certificate does not match the installed app's certificate. This APK would NOT install over the current app. Fix the keystore secret, or plan a one-time uninstall/reinstall and update EXPECTED_CERT_SHA256."
+            exit 1
+          fi
+          "$BT/zipalign" -c 4 "dist/TohoTransfer-${{ steps.ver.outputs.tag }}.apk"
+          "$BT/aapt2" dump badging "dist/TohoTransfer-${{ steps.ver.outputs.tag }}.apk" | head -3
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Test and build helpers (Windows + Linux)
+        shell: bash
+        working-directory: helper
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
+          LDFLAGS="-s -w -X main.version=${{ steps.ver.outputs.version }}"
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o ../dist/TohoTransfer-Laptop.exe .
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o ../dist/TohoTransfer-Laptop .
+          chmod +x ../dist/TohoTransfer-Laptop
+
+      - name: Build Linux AppImage
+        shell: bash
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin file > /dev/null
+          APPDIR="$RUNNER_TEMP/TohoTransfer.AppDir"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" \
+            "$APPDIR/usr/share/icons/hicolor/512x512/apps"
+          cp dist/TohoTransfer-Laptop "$APPDIR/usr/bin/"
+          cp helper/appimage/toho-transfer.desktop "$APPDIR/"
+          cp helper/appimage/toho-transfer.desktop "$APPDIR/usr/share/applications/"
+          rsvg-convert -w 512 -h 512 helper/appimage/toho-transfer.svg \
+            -o "$APPDIR/toho-transfer.png"
+          cp "$APPDIR/toho-transfer.png" \
+            "$APPDIR/usr/share/icons/hicolor/512x512/apps/"
+          ln -sf toho-transfer.png "$APPDIR/.DirIcon"
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/TohoTransfer-Laptop" "$@"\n' > "$APPDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          ARCH=x86_64 "$RUNNER_TEMP/appimagetool" --appimage-extract-and-run \
+            "$APPDIR" dist/TohoTransfer-Laptop-x86_64.AppImage
+          chmod +x dist/TohoTransfer-Laptop-x86_64.AppImage
+
+      - name: Checksums
+        shell: bash
+        run: |
+          cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -la
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: toho-transfer-${{ steps.ver.outputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --title "Toho Transfer $TAG" \
+              --notes "Toho Transfer $TAG — Android APK, Windows laptop helper, Linux helper + AppImage. Install the APK over the old app (do not uninstall) so pairing stays."
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG"
