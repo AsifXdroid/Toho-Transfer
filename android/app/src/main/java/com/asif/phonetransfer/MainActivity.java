@@ -630,8 +630,8 @@ public final class MainActivity extends Activity implements TransferService.UiLi
     /**
      * Auto-update (Asif, 2027-01-01): on app open, background-check
      * GitHub Releases after home shows — never blocks startup. Newer
-     * version -> sheet with Ignore (don't nag that version again) and
-     * Update (download APK, open installer). Toggle off = no check.
+     * version -> sheet Update + Not now only (Not now = don't nag
+     * that version again; Update downloads in-app, opens installer). Toggle off = no check.
      * Once per process; Settings manual check always available.
      */
     private void maybeAutoCheckUpdate() {

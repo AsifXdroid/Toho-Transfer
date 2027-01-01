@@ -68,6 +68,7 @@ const (
 	idShowCode   = 1001
 	idOpenFolder = 1002
 	idExit       = 1003
+	idUpdate     = 1004
 
 	mbOK            = 0x00000000
 	mbIconInfo      = 0x00000040
@@ -219,6 +220,14 @@ func showTrayMenu(hwnd uintptr) {
 		uintptr(unsafe.Pointer(utf16("Show pairing code"))))
 	procAppendMenuW.Call(menu, mfString, idOpenFolder,
 		uintptr(unsafe.Pointer(utf16("Open transfer folder"))))
+	updateLabel := "Check for updates"
+	if trayServer != nil {
+		if u := trayServer.updateSnapshot(); u.Available {
+			updateLabel = "Update to " + u.Latest
+		}
+	}
+	procAppendMenuW.Call(menu, mfString, idUpdate,
+		uintptr(unsafe.Pointer(utf16(updateLabel))))
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(menu, mfString, idExit,
 		uintptr(unsafe.Pointer(utf16("Exit Toho Transfer"))))
@@ -232,6 +241,10 @@ func showTrayMenu(hwnd uintptr) {
 	case idShowCode:
 		if trayServer != nil {
 			go openLocalPage(trayServer, localPagePort)
+		}
+	case idUpdate:
+		if trayServer != nil {
+			go trayServer.trayUpdateAction()
 		}
 	case idOpenFolder:
 		if trayServer != nil {

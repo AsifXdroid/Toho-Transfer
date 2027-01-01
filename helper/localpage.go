@@ -40,6 +40,7 @@ func (s *Server) localStatus() map[string]any {
 	s.mu.Unlock()
 	st := map[string]any{
 		"name": name, "root": s.root, "devices": devices,
+		"update":         s.updateSnapshot().payload(),
 		"deviceNames":    deviceNames,
 		"pairingEnabled": enabled && code != "",
 	}
@@ -119,22 +120,31 @@ func (s *Server) localHandler() http.Handler {
 			writeJSON(w, 200, s.localStatus())
 		}
 	}
-	// Update check: loopback + per-run token, same guard as actions.
-	// Check only — returns a download link, never self-replaces.
+	// Update: check + one-button apply. Loopback + per-run token.
+	// Apply downloads, verifies SHA256SUMS, swaps binary, restarts;
+	// pairing/config untouched. Failure = plain error + download link.
 	mux.HandleFunc("POST /update-check", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Toho-Token") != s.localToken || s.localToken == "" {
 			writeErr(w, 403, "forbidden")
 			return
 		}
-		out, err := checkGitHubUpdate()
-		if err != nil {
-			writeJSON(w, 200, map[string]any{
-				"current": version, "updateAvailable": false,
-				"message": "Could not check for updates. Check the internet connection, then try again.",
-			})
+		writeJSON(w, 200, s.checkUpdate().payload())
+	})
+	mux.HandleFunc("POST /update-apply", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Toho-Token") != s.localToken || s.localToken == "" {
+			writeErr(w, 403, "forbidden")
 			return
 		}
-		writeJSON(w, 200, out)
+		go func() {
+			if err := s.applySelfUpdate(); err != nil {
+				s.updateMu.Lock()
+				s.update.ApplyError = err.Error()
+				s.update.Message = "Update did not finish. " + err.Error()
+				s.updateMu.Unlock()
+				s.logf("self-update failed: %v", err)
+			}
+		}()
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Downloading update… Toho Transfer will restart by itself. Pairing and files stay as they are."})
 	})
 	mux.HandleFunc("POST /pair", pairAction(false))
 	mux.HandleFunc("POST /forget-phone", pairAction(true))
@@ -269,24 +279,35 @@ $("forget").disabled=!paired;
 $("pairedNote").textContent=paired?
 "Paired: "+(st.deviceNames||[]).join(", ")+". Showing a code does not disconnect it — it keeps working until you tap Forget paired phone, or it disconnects in the app.":
 "Tap Pair a phone and type the code in the app. Only once — after that the phone connects by itself.";}
-async function poll(){try{const r=await fetch("/status");if(r.ok){st=await r.json();render();}}catch(e){}}
-setInterval(poll,3000);render();
+async function poll(){try{const r=await fetch("/status");if(r.ok){st=await r.json();render();if(st.update){upd=st.update;renderUpdate();}}}catch(e){}}
+setInterval(poll,3000);render();renderUpdate();
 $("copy").onclick=async()=>{try{await navigator.clipboard.writeText(st.code||"");
 $("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy code",1500);}catch(e){}};
 async function act(p){await fetch(p,{method:"POST",headers:{"X-Toho-Token":token}});}
 async function pairAct(p){try{const r=await fetch(p,{method:"POST",headers:{"X-Toho-Token":token}});
 if(r.ok){st=await r.json();render();}}catch(e){}}
 $("pair").onclick=()=>pairAct("/pair");
-$("update").onclick=async()=>{$("update").disabled=true;$("updateNote").textContent="Checking…";
-try{const r=await fetch("/update-check",{method:"POST",headers:{"X-Toho-Token":token}});
-const u=await r.json();let t=u.message||"";
-if(u.updateAvailable&&(u.downloadUrl||u.releaseUrl)){t+=" ";}
+let upd=st.update||{};
+function renderUpdate(){const b=$("update");
+if(upd.applying){b.disabled=true;b.textContent="Updating…";
+$("updateNote").textContent="Downloading update… Toho Transfer will restart by itself. Pairing and files stay as they are.";return;}
+b.disabled=false;
+if(upd.updateAvailable){b.textContent="Update to "+upd.latest;b.className="primary";}
+else{b.textContent="Check for updates";b.className="ghost";}
+let t=upd.message||"";
 $("updateNote").textContent=t;
-if(u.updateAvailable&&(u.downloadUrl||u.releaseUrl)){const a=document.createElement("a");
-a.href=u.downloadUrl||u.releaseUrl;a.textContent="Download update";a.style.color="#4ADE80";
-$("updateNote").appendChild(a);}}
-catch(e){$("updateNote").textContent="Could not check for updates.";}
-$("update").disabled=false;};
+if(upd.applyError&&(upd.downloadUrl||upd.releaseUrl)){$("updateNote").appendChild(document.createTextNode(" "));
+const a=document.createElement("a");a.href=upd.downloadUrl||upd.releaseUrl;
+a.textContent="Download update yourself";a.style.color="#4ADE80";$("updateNote").appendChild(a);}}
+$("update").onclick=async()=>{const b=$("update");b.disabled=true;
+if(upd.updateAvailable){$("updateNote").textContent="Downloading update…";
+try{await fetch("/update-apply",{method:"POST",headers:{"X-Toho-Token":token}});upd.applying=true;renderUpdate();}
+catch(e){$("updateNote").textContent="Update did not start. Check the internet connection, then tap Update again.";b.disabled=false;}
+return;}
+$("updateNote").textContent="Checking…";
+try{const r=await fetch("/update-check",{method:"POST",headers:{"X-Toho-Token":token}});
+upd=await r.json();renderUpdate();}
+catch(e){$("updateNote").textContent="Could not check for updates. Check the internet connection, then try again.";b.disabled=false;}};
 $("forget").onclick=()=>{if(confirm("Forget the paired phone? It will need a new code to connect again. Files stay on this laptop."))pairAct("/forget-phone");};
 $("open").onclick=()=>act("/open-folder");
 $("quit").onclick=async()=>{await act("/quit");

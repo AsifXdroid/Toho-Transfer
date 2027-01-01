@@ -15,7 +15,7 @@ import (
 )
 
 // version is stamped by the release workflow (-ldflags -X main.version).
-var version = "1.3.24"
+var version = "1.3.25"
 
 const (
 	apiVersion = 1
@@ -31,7 +31,7 @@ var capabilities = []string{
 	"trash-restore", "config", "logs", "status", "discovery-udp",
 	"all-file-types", "mtime-preserve", "sleep-prevention", "local-page",
 	// Present in code but disabled/unconfigured in V1:
-	"github-update-check",
+	"github-update-check", "helper-self-update",
 }
 
 type Device struct {
@@ -72,6 +72,8 @@ type Server struct {
 	thumbCache  map[string][]byte // path|mtime|size|w -> jpeg (lag fix)
 	thumbOrder  []string
 	thumbFlight map[string]chan struct{} // singleflight: one decode per key
+	updateMu    sync.Mutex
+	update      updateInfo
 }
 
 func randomHex(n int) string {

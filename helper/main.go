@@ -157,8 +157,21 @@ func main() {
 		quietFlag   = flag.Bool("quiet", false, "run quietly, do not open the local page (autostart)")
 		localPort   = flag.Int("local-port", localPagePort, "loopback-only local page port")
 		versionFlag = flag.Bool("version", false, "print version and exit")
+		restartFlag = flag.Bool("restart-after-update", false, "internal: wait for old helper to exit, then start")
 	)
 	flag.Parse()
+	if *restartFlag {
+		// Self-update restart: old helper still holds the ports.
+		// Wait (max 30s) until they free, then start normally.
+		for i := 0; i < 100; i++ {
+			ln, err := net.Listen("tcp", fmt.Sprintf(":%d", *portFlag))
+			if err == nil {
+				ln.Close()
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
 	if *versionFlag {
 		fmt.Printf("Toho Transfer Helper %s (api %d)\n", version, apiVersion)
 		return
@@ -218,6 +231,7 @@ func main() {
 	// opens it in the browser; -quiet (autostart) stays silent, and the
 	// tray/shortcut/second launch reopens it.
 	srv.serveLocalPage(ctx, *localPort)
+	go srv.autoCheckUpdate() // non-blocking; result on page/tray
 	if !*quietFlag {
 		if !platformOpenBrowser(localPageURL(*localPort)) {
 			fmt.Printf("Open this page to see the pairing code: %s\n", localPageURL(*localPort))

@@ -9,9 +9,7 @@ import (
 	"strings"
 )
 
-// Self-update: code path present from day one, DISABLED in V1 because
-// config updateUrl is empty and no update channel has been chosen.
-// Nothing here runs while updateUrl == "" (see checkForUpdate).
+// Binary swap used by GitHub self-update (github_update.go).
 
 var errUpdateUnconfigured = errors.New("self-update disabled: no updateUrl configured")
 
@@ -58,8 +56,7 @@ func rollbackUpdate(currentPath string) error {
 	return os.Rename(backup, currentPath)
 }
 
-// checkForUpdate is unreachable in V1: it refuses while updateUrl is empty.
-// When Asif picks a channel, this is where fetch+verify+applyUpdate go.
+// Legacy config updateUrl hook: GitHub Releases is the channel now.
 func (s *Server) checkForUpdate() error {
 	s.mu.Lock()
 	url := s.cfg.UpdateURL
