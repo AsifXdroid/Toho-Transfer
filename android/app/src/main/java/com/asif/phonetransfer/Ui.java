@@ -1423,7 +1423,6 @@ public final class Ui {
         private DownloadProgress(Activity a, String title) {
             dialog = bottomDialog(a);
             dialog.setCancelable(true); // back = cancel this step only
-            dialog.setOnCancelListener(d -> { cancelled = true; line.setText("Cancelling…"); });
             LinearLayout shell = sheetShell(a);
             addFull(shell, title(a, title, 22));
             pct = text(a, "0%", 44, TEXT, W_SEMIBOLD);
@@ -1443,6 +1442,7 @@ public final class Ui {
             line = text(a, "Starting download…", 14, MUTED, W_REGULAR);
             tabular(line);
             addFull(shell, line);
+            dialog.setOnCancelListener(d -> { cancelled = true; line.setText("Cancelling…"); });
             TextView cancel = quietAction(a, "Cancel download", MUTED);
             cancel.setOnClickListener(v -> {
                 cancelled = true;
