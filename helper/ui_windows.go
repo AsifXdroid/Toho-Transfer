@@ -126,8 +126,10 @@ func uiWindowLoop(show bool) {
 	wc := wndClassEx{
 		lpfnWndProc:   syscall.NewCallback(uiWndProc),
 		hInstance:     hInstance,
+		hIcon:         tohoIcon(32),
 		hCursor:       cursor,
 		lpszClassName: className,
+		hIconSm:       tohoIcon(16),
 	}
 	wc.cbSize = uint32(unsafe.Sizeof(wc))
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
@@ -145,6 +147,7 @@ func uiWindowLoop(show bool) {
 		uiReady <- false
 		return
 	}
+	setWindowIcon(hwnd)
 	// Dark title bar to match the black app.
 	dark := int32(1)
 	procDwmSetWindowAttr.Call(hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4)

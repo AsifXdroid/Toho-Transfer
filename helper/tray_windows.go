@@ -292,7 +292,10 @@ func platformStartTray(s *Server) {
 		trayHwnd = hwnd
 		trayMu.Unlock()
 
-		icon, _, _ := procLoadIconW.Call(0, 32512) // IDI_APPLICATION
+		icon := tohoIcon(32) // Toho logo, not generic IDI_APPLICATION
+		if icon == 0 {
+			icon, _, _ = procLoadIconW.Call(0, 32512)
+		}
 		var nid notifyIconData
 		nid.cbSize = uint32(unsafe.Sizeof(nid))
 		nid.hWnd = hwnd

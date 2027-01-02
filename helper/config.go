@@ -52,6 +52,7 @@ type Config struct {
 	UpdateURL          string   `json:"updateUrl"` // empty in V1: self-update disabled
 	HelperID           string   `json:"helperId"`
 	Name               string   `json:"name"`
+	Autostart          *bool    `json:"autostart,omitempty"` // nil = on (default)
 }
 
 type Server struct {

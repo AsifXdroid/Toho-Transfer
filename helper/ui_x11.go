@@ -360,6 +360,9 @@ func (c *x11Conn) createWindow(w, h int) {
 	c.utf8String = c.internAtom("UTF8_STRING")
 	c.changeProperty(c.netWmName, c.utf8String, []byte("Toho Transfer"))
 	c.changeProperty(39, 31, []byte("Toho Transfer")) // WM_NAME, STRING
+	// WM_CLASS matches the desktop file (taskbar/dock icon lookup).
+	c.changeProperty(67, 31, []byte("toho-transfer\x00Toho Transfer\x00"))
+	c.setWindowIconX11()
 	// WM_PROTOCOLS = [WM_DELETE_WINDOW]
 	proto := make([]byte, 4)
 	binary.LittleEndian.PutUint32(proto, c.wmDelete)
@@ -375,7 +378,7 @@ func (c *x11Conn) changeProperty(prop, typ uint32, data []byte) {
 	binary.LittleEndian.PutUint32(req[8:], prop)
 	binary.LittleEndian.PutUint32(req[12:], typ)
 	req[16] = 8
-	if typ == 4 {
+	if typ == 4 || typ == 6 { // XA_ATOM / XA_CARDINAL: 32-bit data
 		req[16] = 32
 		binary.LittleEndian.PutUint32(req[20:], uint32(len(data)/4))
 	} else {
@@ -550,4 +553,32 @@ func platformCopyText(s string) error {
 		}
 	}
 	return fmt.Errorf("no clipboard tool")
+}
+
+// setWindowIconX11 sets _NET_WM_ICON (64x64 ARGB) from the embedded
+// logo so taskbar/dock/Alt-Tab show the Toho mark, not a blank.
+func (c *x11Conn) setWindowIconX11() {
+	const size = 64
+	img, _, err := decodeIconPNG()
+	if err != nil {
+		return
+	}
+	b := img.Bounds()
+	data := make([]byte, 8+size*size*4)
+	binary.LittleEndian.PutUint32(data[0:], size)
+	binary.LittleEndian.PutUint32(data[4:], size)
+	for y := 0; y < size; y++ {
+		sy := b.Min.Y + y*b.Dy()/size
+		for x := 0; x < size; x++ {
+			sx := b.Min.X + x*b.Dx()/size
+			r, g, bl, a := img.At(sx, sy).RGBA()
+			i := 8 + (y*size+x)*4
+			data[i], data[i+1], data[i+2], data[i+3] =
+				byte(bl>>8), byte(g>>8), byte(r>>8), byte(a>>8)
+		}
+	}
+	atom := c.internAtom("_NET_WM_ICON")
+	if atom != 0 {
+		c.changeProperty(atom, 6, data) // XA_CARDINAL
+	}
 }

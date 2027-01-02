@@ -126,6 +126,9 @@ jobs:
           go vet ./...
           GOOS=windows go vet ./...
           go test ./...
+          # Embed Toho logo as the EXE icon (Explorer/taskbar).
+          go install github.com/akavel/rsrc@latest
+          "$(go env GOPATH)/bin/rsrc" -ico icon.ico -o rsrc_windows_amd64.syso
           LDFLAGS="-s -w -X main.version=${{ steps.ver.outputs.version }}"
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o ../dist/TohoTransfer-Laptop.exe .
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o ../dist/TohoTransfer-Laptop .
@@ -141,8 +144,7 @@ jobs:
           cp dist/TohoTransfer-Laptop "$APPDIR/usr/bin/"
           cp helper/appimage/toho-transfer.desktop "$APPDIR/"
           cp helper/appimage/toho-transfer.desktop "$APPDIR/usr/share/applications/"
-          rsvg-convert -w 512 -h 512 helper/appimage/toho-transfer.svg \
-            -o "$APPDIR/toho-transfer.png"
+          cp helper/appimage/toho-transfer.png "$APPDIR/toho-transfer.png"
           cp "$APPDIR/toho-transfer.png" \
             "$APPDIR/usr/share/icons/hicolor/512x512/apps/"
           ln -sf toho-transfer.png "$APPDIR/.DirIcon"

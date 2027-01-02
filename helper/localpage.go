@@ -46,6 +46,7 @@ func (s *Server) localStatus() map[string]any {
 		"update":         s.updateSnapshot().payload(),
 		"deviceNames":    deviceNames,
 		"pairingEnabled": enabled && code != "",
+		"autostart":      s.autostartEnabled(),
 	}
 	if enabled && code != "" {
 		st["code"] = formatCode(code)
@@ -160,6 +161,14 @@ func (s *Server) localHandler() http.Handler {
 			}
 		}()
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Downloading update… Toho Transfer will restart by itself. Pairing and files stay as they are."})
+	})
+	mux.HandleFunc("POST /autostart-toggle", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Toho-Token") != s.localToken || s.localToken == "" {
+			writeErr(w, 403, "forbidden")
+			return
+		}
+		s.setAutostart(!s.autostartEnabled())
+		writeJSON(w, 200, s.localStatus())
 	})
 	mux.HandleFunc("POST /pair", pairAction(false))
 	mux.HandleFunc("POST /forget-phone", pairAction(true))
@@ -281,6 +290,7 @@ button:disabled{opacity:.45;cursor:default}
 <p class="path">` + root + `</p>
 <div class="row"><button class="primary" id="open">Open folder</button>
 <button class="stop" id="quit">Stop Toho Transfer</button></div>
+<div class="row"><button class="ghost" id="autostart">Start when laptop starts: On</button></div>
 <div class="row"><button class="ghost" id="update">Check for updates</button></div>
 <div id="updateBarWrap" style="display:none;margin-top:14px"><div style="height:6px;border-radius:999px;background:#2a2a2a;overflow:hidden"><div id="updateBar" style="height:100%;width:0%;background:#4ADE80;border-radius:999px;transition:width .3s"></div></div></div>
 <p class="paired" id="updateNote" style="margin-top:12px"></p></div>
@@ -296,6 +306,7 @@ else{$("code").style.display="none";$("copy").style.display="none";
 $("codeLabel").textContent=paired?"A phone is paired":"No phone paired yet";
 $("pair").textContent="Pair a phone";}
 $("forget").disabled=!paired;
+$("autostart").textContent="Start when laptop starts: "+(st.autostart?"On":"Off");
 $("pairedNote").textContent=paired?
 "Paired: "+(st.deviceNames||[]).join(", ")+". Showing a code does not disconnect it — it keeps working until you tap Forget paired phone, or it disconnects in the app.":
 "Tap Pair a phone and type the code in the app. Only once — after that the phone connects by itself.";}
@@ -340,6 +351,7 @@ $("updateNote").textContent="Checking…";
 try{const r=await fetch("/update-check",{method:"POST",headers:{"X-Toho-Token":token}});
 upd=await r.json();renderUpdate();}
 catch(e){$("updateNote").textContent="Could not check for updates. Check the internet connection, then try again.";b.disabled=false;}};
+$("autostart").onclick=async()=>{try{const r=await fetch("/autostart-toggle",{method:"POST",headers:{"X-Toho-Token":token}});if(r.ok){st=await r.json();render();}}catch(e){}};
 $("forget").onclick=()=>{if(confirm("Forget the paired phone? It will need a new code to connect again. Files stay on this laptop."))pairAct("/forget-phone");};
 $("open").onclick=()=>act("/open-folder");
 $("quit").onclick=async()=>{await act("/quit");

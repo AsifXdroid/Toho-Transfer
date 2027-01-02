@@ -441,7 +441,7 @@ func (f *frame) renderSettings(snap uiSnapshot, x, y, w float64) float64 {
 	f.bullet(x+28, y+44, w-56, "Version "+version)
 	f.bullet(x+28, y+74, w-56, "Laptop — "+snap.name)
 	f.bullet(x+28, y+104, w-56, "Folder — "+truncate(snap.root, 62))
-	f.bullet(x+28, y+134, w-56, platformAutostartStatus())
+	f.bullet(x+28, y+134, w-56, autostartStatusWords(snap.autostart))
 	fw := "Firewall — checking…"
 	if snap.firewall.state == firewallAllowed {
 		fw = "Firewall — allows Toho Transfer."
@@ -452,6 +452,12 @@ func (f *frame) renderSettings(snap uiSnapshot, x, y, w float64) float64 {
 	}
 	f.bullet(x+28, y+164, w-56, fw)
 	y += 210 + 22
+	autoLabel := "Start when laptop starts: Off"
+	if snap.autostart {
+		autoLabel = "Start when laptop starts: On"
+	}
+	f.button("autostart-toggle", autoLabel, x, y, false)
+	y += 48 + 16
 	label := "Check for updates"
 	if snap.upBusy {
 		label = "Checking…"

@@ -39,6 +39,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go install github.com/akavel/rsrc@latest
+          & "$(go env GOPATH)\bin\rsrc.exe" -ico icon.ico -o rsrc_windows_amd64.syso
           New-Item -ItemType Directory -Force ../dist | Out-Null
           go build -trimpath -ldflags "-s -w -X main.version=1.3.29" -o ../dist/TohoTransfer-Laptop.exe .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -69,6 +71,8 @@ jobs:
         shell: pwsh
         working-directory: helper
         run: |
+          go install github.com/akavel/rsrc@latest
+          & "$(go env GOPATH)\bin\rsrc.exe" -ico icon.ico -o rsrc_windows_amd64.syso
           New-Item -ItemType Directory -Force ../dist | Out-Null
           go build -trimpath -ldflags "-s -w -X main.version=1.3.24" -o ../dist/TohoTransfer-Laptop.exe .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

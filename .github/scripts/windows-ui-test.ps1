@@ -457,6 +457,27 @@ else {
   Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 }
 
+
+# ---- autostart + folder icon + EXE icon (Asif) ----
+$runVal = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name PhoneTransferHelper -ErrorAction SilentlyContinue).PhoneTransferHelper
+if ($runVal -and $runVal -match '-quiet') { Log 'PASS' "autostart Run entry created quiet: $runVal" $true }
+else { Log 'FAIL' "autostart Run entry missing/not quiet: $runVal" $true }
+$ini = Join-Path $root 'desktop.ini'; $ico = Join-Path $root 'toho-transfer.ico'
+if ((Test-Path $ini) -and (Test-Path $ico) -and ((Get-Content $ini -Raw) -match 'IconResource=toho-transfer.ico')) {
+  Log 'PASS' 'transfer folder desktop.ini + hidden ico present' $true
+} else { Log 'FAIL' 'transfer folder icon files missing' $true }
+try {
+  Add-Type -AssemblyName System.Drawing
+  $exeIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($ExePath)
+  if ($exeIcon -and $exeIcon.Width -gt 0) { Log 'PASS' "EXE icon embedded ($($exeIcon.Width)x$($exeIcon.Height))" $true }
+  else { Log 'FAIL' 'EXE icon missing' $true }
+} catch { Log 'FAIL' "EXE icon check: $_" $true }
+# Explorer screenshot: parent folder shows transfer folder with logo.
+Start-Process explorer.exe -ArgumentList "/select,`"$root`""
+Start-Sleep -Seconds 4
+Shot 'explorer-transfer-folder-icon' | Out-Null
+Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+
 # ---- collect logs / summary ----
 foreach ($f in @('helper.log')) {
   $src = Join-Path $data $f

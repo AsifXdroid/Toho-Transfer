@@ -4,26 +4,25 @@ package main
 
 import "os/exec"
 
-func platformAutostartStatus() string {
-	out, err := exec.Command("reg", "query",
-		`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "PhoneTransferHelper").Output()
-	if err == nil && len(out) > 0 {
-		return "Starts by itself after login."
-	}
-	return "Does not start by itself yet — run the installer once, or open Toho Transfer after login."
+const runKey = `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+
+func platformAutostartEntry() bool {
+	return exec.Command("reg", "query", runKey, "/v", "PhoneTransferHelper").Run() == nil
 }
 
-// Self-heal: if the Run entry exists, point it at THIS exe.
-func platformHealAutostart() {
+// Ensure: create on first launch, self-heal to THIS exe, -quiet so
+// login start is background only (tray icon, no window popup).
+// Off: remove the entry.
+func platformEnsureAutostart(on bool) {
+	if !on {
+		_ = exec.Command("reg", "delete", runKey, "/v", "PhoneTransferHelper", "/f").Run()
+		return
+	}
 	exe := exePath()
 	if exe == "" {
 		return
 	}
-	if exec.Command("reg", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
-		"/v", "PhoneTransferHelper").Run() != nil {
-		return
-	}
-	_ = exec.Command("reg", "add", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
+	_ = exec.Command("reg", "add", runKey,
 		"/v", "PhoneTransferHelper", "/t", "REG_SZ",
 		"/d", "\""+exe+"\" -quiet", "/f").Run()
 }

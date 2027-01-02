@@ -2,6 +2,5 @@
 
 package main
 
-func platformAutostartStatus() string { return "" }
-
-func platformHealAutostart() {}
+func platformAutostartEntry() bool   { return false }
+func platformEnsureAutostart(bool)   {}

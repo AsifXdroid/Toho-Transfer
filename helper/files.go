@@ -266,6 +266,16 @@ func (s *Server) walkEntries(rel string, includeDirs bool) ([]fileEntry, error) 
 		if d.IsDir() && d.Name() == ".phonetransfer" {
 			return filepath.SkipDir
 		}
+		// Folder-logo files are ours, never shown on the phone.
+		if !d.IsDir() {
+			if dir := filepath.Dir(p); dir == s.root {
+				switch d.Name() {
+				case "desktop.ini", "toho-transfer.ico",
+					".directory", ".toho-transfer.png":
+					return nil
+				}
+			}
+		}
 		if d.IsDir() && !includeDirs {
 			return nil
 		}

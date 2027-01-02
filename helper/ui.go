@@ -78,6 +78,7 @@ type uiSnapshot struct {
 	upBusy   bool
 	confirm  string
 	copied   bool
+	autostart bool
 }
 
 func (s *Server) uiSnapshot() uiSnapshot {
@@ -96,6 +97,7 @@ func (s *Server) uiSnapshot() uiSnapshot {
 		message: ui.message, firewall: ui.firewall,
 		fwBusy: ui.fwBusy, upBusy: ui.upBusy, confirm: ui.confirm,
 		copied: time.Since(ui.copiedAt) < 2*time.Second,
+		autostart: s.autostartEnabled(),
 	}
 	if enabled && code != "" {
 		snap.code = formatCode(code)
@@ -166,6 +168,14 @@ func (s *Server) uiAction(id string) {
 				ui.setMessage(info.Message)
 			}
 		}()
+	case "autostart-toggle":
+		on := !s.autostartEnabled()
+		s.setAutostart(on)
+		if on {
+			ui.setMessage("Toho Transfer will start quietly when the laptop starts.")
+		} else {
+			ui.setMessage("Toho Transfer will not start by itself. Open it after login.")
+		}
 	case "forget":
 		if !ui.confirmTap("forget") {
 			ui.setMessage("Forget the paired phone? It will need a new code. Tap Forget again to confirm.")

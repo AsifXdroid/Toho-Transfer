@@ -221,7 +221,8 @@ func main() {
 		requestShowWindow(*localPort)
 		return
 	}
-	platformHealAutostart()
+	srv.ensureAutostart() // first launch creates it; self-heals path
+	platformFolderIcon(srv.root) // folder logo in Explorer/File Manager
 
 	if firstRun || srv.cfg.PairingEnabled {
 		fmt.Println("==================================================")
