@@ -120,46 +120,40 @@ function Click-Update {
   return $true
 }
 [void](Click-Update)
-# Confirm the click landed: applying=true, an error, or old process exit.
-# If none within 12s the click missed; scan and click once more.
-$landed=$false
-for($i=0;$i -lt 6 -and -not $landed;$i++){
-  Start-Sleep -Seconds 2
-  if($proc.HasExited){$landed=$true;break}
-  try{
-    $st=Invoke-RestMethod 'http://127.0.0.1:47823/status' -TimeoutSec 3
-    if($st.update.applying -or $st.update.applyError){$landed=$true}
-  }catch{ $landed=$true }
-}
-if(-not $landed){
-  Log 'INFO' 'first Update click did not land (no applying/error); retrying'
-  [WinU]::SetForegroundWindow($hwnd)|Out-Null; Start-Sleep -Milliseconds 800
-  [void](Click-Update)
-}
-# Progress bar proof: poll fast, log every stage/percent seen,
-# screenshot each stage change (download % -> verify -> install).
-$seenStages=@{}; $sawPercent=$false; $pollEnd=(Get-Date).AddSeconds(60)
-while((Get-Date)-lt $pollEnd -and -not $proc.HasExited){
-  try{
-    $st=Invoke-RestMethod 'http://127.0.0.1:47823/status' -TimeoutSec 2
-    $stage=[string]$st.update.stage; $pct=$st.update.percent
-    if($stage){
-      if($null -ne $pct -and $pct -ge 0){$sawPercent=$true}
-      if(-not $seenStages.ContainsKey($stage)){
-        $seenStages[$stage]=$true
-        Log 'INFO' "update progress stage=$stage percent=$pct downloaded=$($st.update.downloaded) total=$($st.update.total)"
-        Shot ("update-progress-"+$stage)
+# Poll progress immediately (download is small/fast): log every
+# stage/percent, screenshot each stage change.
+$seenStages=@{}; $sawPercent=$false; $landed=$false
+for($attempt=0;$attempt -lt 2 -and -not $landed;$attempt++){
+  $pollEnd=(Get-Date).AddSeconds(45)
+  while((Get-Date)-lt $pollEnd -and -not $proc.HasExited){
+    try{
+      $st=Invoke-RestMethod 'http://127.0.0.1:47823/status' -TimeoutSec 2
+      $stage=[string]$st.update.stage; $pct=$st.update.percent
+      if($st.update.applying -or $st.update.applyError -or $stage){$landed=$true}
+      if($stage){
+        if($null -ne $pct -and $pct -ge 0){$sawPercent=$true}
+        if(-not $seenStages.ContainsKey($stage)){
+          $seenStages[$stage]=$true
+          Log 'INFO' "update progress stage=$stage percent=$pct downloaded=$($st.update.downloaded) total=$($st.update.total)"
+          Shot ("update-progress-"+$stage)
+        }
       }
-    }
-    if($stage -eq 'restarting'){break}
-  }catch{}
-  Start-Sleep -Milliseconds 200
+      if($stage -eq 'restarting' -or $stage -eq 'failed'){break}
+    }catch{ if($landed){break} }
+    Start-Sleep -Milliseconds 200
+  }
+  if($proc.HasExited){$landed=$true}
+  if(-not $landed){
+    Log 'INFO' 'first Update click did not land; retrying'
+    [WinU]::SetForegroundWindow($hwnd)|Out-Null; Start-Sleep -Milliseconds 800
+    [void](Click-Update)
+  }
 }
 if($seenStages.Count -gt 0){Log 'PASS' "update progress stages seen: $($seenStages.Keys -join ',')" $true}
 else{Log 'FAIL' 'no update progress stage reported in /status' $true}
 if($sawPercent){Log 'PASS' 'download percent reported in /status' $true}
 else{Log 'INFO' 'percent not captured (download too fast to poll)'}
-Shot 'update-downloading-or-restarting'
+Shot 'update-downloading-or-restarting\'
 # Old process should exit and a new helper (updated exe) take over.
 $deadline=(Get-Date).AddSeconds(90); $back=$false
 while((Get-Date)-lt $deadline){

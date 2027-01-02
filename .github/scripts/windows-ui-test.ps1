@@ -253,8 +253,8 @@ Click-FirewallAllow 'firewall-allow-from-blocked'
 Verify-AllowRules 'after first Allow' | Out-Null
 Log 'NOTE' 'if card folded away while BLOCK rule still exists, parser sees allow rule but Windows block wins - check screenshot vs firewall-rules.txt'
 Click-Client 'nav-settings-firewall-phase' 114 199
-Click-Client 'stop-for-firewall-restart-first' 360 450
-Click-Client 'stop-for-firewall-restart-confirm' 360 450 2500
+Click-Client 'stop-for-firewall-restart-first' 360 462
+Click-Client 'stop-for-firewall-restart-confirm' 360 462 2500
 if ($proc.HasExited) { Log 'PASS' 'helper stopped for firewall restart phase' } else { Log 'NOTE' 'helper did not stop via clicks; force-stopping for restart phase'; Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
 Remove-TohoRules
 Log 'INFO' 'removed allow+block rules; relaunching to screenshot blocked state again'
@@ -302,7 +302,7 @@ if (-not $hasRule) {
 }
 
 Click-Client 'nav-settings-unpaired' 114 199
-Click-Client 'check-for-updates' 372 386 6000
+Click-Client 'check-for-updates' 372 398 6000
 Log 'NOTE' 'check-for-updates result message is in the after screenshot (network to GitHub)'
 Click-Client 'nav-home-from-settings' 114 141
 
@@ -390,9 +390,9 @@ Shot 'back-to-app-after-upload-folder' | Out-Null
 
 # ---- forget paired phone via Settings clicks ----
 Click-Client 'nav-settings-paired' 114 199
-Click-Client 'forget-phone-first-tap' 372 450
+Click-Client 'forget-phone-first-tap' 372 462
 Log 'NOTE' 'after screenshot should show tap-again-to-forget confirm state'
-Click-Client 'forget-phone-confirm-tap' 372 450 2000
+Click-Client 'forget-phone-confirm-tap' 372 462 2000
 $st = Local-Status
 if ($st -and $st.devices -eq 0) { Log 'PASS' 'Forget removed the simulated phone; back to unpaired with new code' $true }
 else { Log 'FAIL' "after Forget devices=$($st.devices)" $true }
@@ -425,7 +425,7 @@ else { Log 'FAIL' "after unpair devices=$($st.devices)" $true }
 
 # ---- close hides, reopen, stop ----
 Click-Client 'nav-settings-final' 114 199
-Click-Client 'stop-first-tap' 360 450
+Click-Client 'stop-first-tap' 360 462
 Log 'NOTE' 'after screenshot should show tap-again-to-stop confirm state'
 $wr = New-Object Win+RECT
 [Win]::GetWindowRect($script:Hwnd, [ref]$wr) | Out-Null
@@ -444,10 +444,10 @@ Shot 'reopened-window-front' | Out-Null
 
 # Stop for real: confirm state may have persisted; click Stop, and if
 # the process is still alive click again (first click only arms it).
-Click-Client 'stop-confirm-tap' 360 450 2500
+Click-Client 'stop-confirm-tap' 360 462 2500
 if (-not $proc.HasExited) {
   Log 'NOTE' 'process still alive after stop tap (confirm had reset); clicking Stop again'
-  Click-Client 'stop-confirm-tap-again' 360 450 2500
+  Click-Client 'stop-confirm-tap-again' 360 462 2500
 }
 Start-Sleep -Seconds 2
 Shot 'after-stop-desktop' | Out-Null
