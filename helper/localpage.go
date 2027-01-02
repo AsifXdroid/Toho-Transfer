@@ -18,6 +18,8 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -40,6 +42,7 @@ func (s *Server) localStatus() map[string]any {
 	s.mu.Unlock()
 	st := map[string]any{
 		"name": name, "root": s.root, "devices": devices,
+		"version": version, "exe": exePath(),
 		"update":         s.updateSnapshot().payload(),
 		"deviceNames":    deviceNames,
 		"pairingEnabled": enabled && code != "",
@@ -70,7 +73,10 @@ func isLoopbackRequest(r *http.Request) bool {
 func (s *Server) localHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "toho-transfer-helper")
+		writeJSON(w, 200, map[string]any{
+			"app": "toho-transfer-helper", "version": version,
+			"pid": os.Getpid(), "exe": exePath(),
+		})
 	})
 	// Second launch / shortcut asks the running helper to show its
 	// app window. Loopback only; showing a window is harmless.
@@ -184,6 +190,9 @@ func (s *Server) serveLocalPage(ctx context.Context, port int) bool {
 		return false
 	}
 	s.localToken = randomHex(16)
+	// Shared with the next launch so a newer version can politely
+	// ask this one to quit (takeover). Data dir is per-user, 0600.
+	_ = os.WriteFile(filepath.Join(s.dataDir, "local-token"), []byte(s.localToken), 0o600)
 	srv := &http.Server{Handler: s.localHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -262,6 +271,7 @@ padding:14px 26px;cursor:pointer;border:1px solid #333}
 .note{color:#9a9a9a;font-size:14px;line-height:1.5;margin-top:28px}
 .paired{color:#d8d8d8;font-size:15px;line-height:1.5;margin:0 0 4px}
 button:disabled{opacity:.45;cursor:default}
+.ver{position:fixed;right:16px;bottom:12px;color:#9a9a9a;font-size:13px}
 </style></head><body><main>
 <div class="logo">` + logoSVG + `</div>
 <h1>Toho Transfer</h1>
@@ -274,7 +284,7 @@ button:disabled{opacity:.45;cursor:default}
 <div class="row"><button class="ghost" id="update">Check for updates</button></div>
 <p class="paired" id="updateNote"></p></div>
 <p class="note">Keep this laptop on and connected to the same Wi-Fi, phone hotspot, or USB tethering. You can close this page — Toho Transfer keeps running quietly. Open the app again any time to see this page.</p>
-</main><script>
+</main><div class="ver">v` + version + `</div><script>
 const token="` + s.localToken + `";let st=` + string(statusJSON) + `;
 const $=id=>document.getElementById(id);
 function render(){const paired=st.devices>0;

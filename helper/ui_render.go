@@ -278,6 +278,9 @@ func renderFrame(snap uiSnapshot, w, h int, scale float64) (*image.RGBA, []hitRe
 	if sideW > 100 {
 		f.text("regular", 13, 28, lh-28, colMuted, "Version "+version)
 	}
+	// Version counter, bottom-right corner, always visible (Asif).
+	vw := float64(f.textWidth("regular", 13, "v"+version)) / f.scale
+	f.text("regular", 13, lw-20-vw, lh-16, colMuted, "v"+version)
 
 	// Content.
 	x := sideW + 44
@@ -360,7 +363,7 @@ func (f *frame) renderHome(snap uiSnapshot, x, y, w float64) float64 {
 	if !twoCol {
 		rightY = leftY
 	}
-	if snap.firewall.state == firewallBlocked || snap.firewall.state == firewallNoCheck {
+	if snap.firewall.state == firewallBlocked && !snap.paired() {
 		rw := w - (rightX - x)
 		lines := float64(len(f.wrap("regular", 15, rw-76, snap.firewall.detail)))
 		ch := 84 + lines*21 + 72
@@ -417,7 +420,7 @@ func (f *frame) renderSettings(snap uiSnapshot, x, y, w float64) float64 {
 	} else if snap.firewall.state == firewallBlocked {
 		fw = "Firewall — may block the phone. Allow it from Home."
 	} else if snap.firewall.state == firewallNoCheck {
-		fw = "Firewall — could not check. Allow it from Home if the phone cannot connect."
+		fw = "Firewall — not checked (needs permission to check). Phone paired and working means it is fine."
 	}
 	f.bullet(x+28, y+164, w-56, fw)
 	y += 210 + 22

@@ -42,10 +42,22 @@ func TestRenderStatesFoldOptions(t *testing.T) {
 	if !unpaired["copy"] || unpaired["pair"] || unpaired["firewall"] || unpaired["update"] {
 		t.Fatalf("unpaired folding wrong: %v", unpaired)
 	}
+	// Paired phone = firewall clearly not blocking it: card folds away
+	// even when the check says blocked/unknown (v1.3.28, Asif screenshot).
 	paired := ids(uiSnapshot{name: "x11", root: "/home/x/PhoneTransfer", devices: []string{"Phone"},
 		firewall: firewallInfo{firewallBlocked, "blocked"}})
-	if paired["copy"] || !paired["pair"] || !paired["firewall"] || !paired["open-folder"] {
+	if paired["copy"] || !paired["pair"] || paired["firewall"] || !paired["open-folder"] {
 		t.Fatalf("paired folding wrong: %v", paired)
+	}
+	blockedUnpaired := ids(uiSnapshot{name: "x11", root: "/r", code: "ABCD-EFGH",
+		firewall: firewallInfo{firewallBlocked, "blocked"}})
+	if !blockedUnpaired["firewall"] {
+		t.Fatalf("blocked+unpaired must show firewall card: %v", blockedUnpaired)
+	}
+	noCheck := ids(uiSnapshot{name: "x11", root: "/r", code: "ABCD-EFGH",
+		firewall: firewallInfo{firewallNoCheck, "unknown"}})
+	if noCheck["firewall"] {
+		t.Fatalf("unknown firewall must not show scary card: %v", noCheck)
 	}
 	settings := ids(uiSnapshot{name: "x11", root: "/r", devices: []string{"Phone"}, screen: screenSettings})
 	if !settings["forget"] || !settings["stop"] || !settings["check-update"] {

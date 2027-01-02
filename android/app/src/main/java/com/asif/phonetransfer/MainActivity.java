@@ -457,6 +457,17 @@ public final class MainActivity extends Activity implements TransferService.UiLi
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         transferUi = new TransferUi(this, frame);
+        // Version counter, bottom-right corner, always visible (Asif).
+        TextView verCorner = Ui.text(this, "v" + UpdateChecker.currentVersion(this),
+                12, Ui.FAINT, Ui.W_REGULAR);
+        android.widget.FrameLayout.LayoutParams verLp =
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM | Gravity.END);
+        verLp.rightMargin = Ui.dp(this, 16);
+        verLp.bottomMargin = Ui.dp(this, 10);
+        frame.addView(verCorner, verLp);
         setContentView(frame);
 
         if (savedInstanceState == null) {

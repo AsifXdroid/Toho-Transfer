@@ -14,7 +14,7 @@ func platformCheckFirewall(s *Server) firewallInfo {
 		if strings.Contains(strings.ToLower(string(out)), "permission") ||
 			strings.Contains(strings.ToLower(string(out)), "root") {
 			return firewallInfo{firewallNoCheck,
-				"Could not check the firewall without permission. If the phone cannot find this laptop, tap Allow in firewall."}
+				"Firewall not checked — ufw needs permission to check. That does not mean blocked."}
 		}
 		// No ufw: likely no host firewall blocking LAN, or nftables
 		// managed elsewhere. Don't nag; guidance stays one tap away

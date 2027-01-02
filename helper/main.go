@@ -179,6 +179,12 @@ func main() {
 		fmt.Printf("Toho Transfer Helper %s (api %d)\n", version, apiVersion)
 		return
 	}
+	dataDir := *dataFlag
+	if dataDir == "" {
+		dataDir = defaultDataDir()
+	}
+	// Newer launch replaces an older running helper automatically.
+	takeoverIfOlder(*localPort, *portFlag, dataDir)
 	srv, firstRun, err := loadOrCreateServer(*rootFlag, *dataFlag, *portFlag, *udpPortFlag)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -207,11 +213,15 @@ func main() {
 	// Single instance: if the port is taken, a helper is already running
 	// quietly — show its code/status instead of failing or duplicating.
 	listener, err := net.Listen("tcp", net.JoinHostPort(*addrFlag, fmt.Sprint(srv.port)))
+	if err != nil && takeoverIfOlder(*localPort, *portFlag, dataDir) {
+		listener, err = net.Listen("tcp", net.JoinHostPort(*addrFlag, fmt.Sprint(srv.port)))
+	}
 	if err != nil {
-		// Already running (single instance): show its window.
+		// Same/newer already running (single instance): show its window.
 		requestShowWindow(*localPort)
 		return
 	}
+	platformHealAutostart()
 
 	if firstRun || srv.cfg.PairingEnabled {
 		fmt.Println("==================================================")

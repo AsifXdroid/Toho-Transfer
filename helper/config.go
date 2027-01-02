@@ -15,7 +15,7 @@ import (
 )
 
 // version is stamped by the release workflow (-ldflags -X main.version).
-var version = "1.3.27"
+var version = "1.3.28"
 
 const (
 	apiVersion = 1

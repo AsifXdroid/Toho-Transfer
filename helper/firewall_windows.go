@@ -14,7 +14,7 @@ func platformCheckFirewall(s *Server) firewallInfo {
 	out, err := exec.Command("netsh", "advfirewall", "firewall", "show", "rule", "name=all").Output()
 	if err != nil {
 		return firewallInfo{firewallNoCheck,
-			"Could not check the firewall. If the phone cannot find this laptop, tap Allow in firewall."}
+			"Firewall not checked. That does not mean blocked."}
 	}
 	if parseNetshRules(string(out), currentExePath()) {
 		return firewallInfo{firewallAllowed, "Firewall allows Toho Transfer."}
