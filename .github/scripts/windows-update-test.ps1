@@ -153,7 +153,7 @@ if($seenStages.Count -gt 0){Log 'PASS' "update progress stages seen: $($seenStag
 else{Log 'FAIL' 'no update progress stage reported in /status' $true}
 if($sawPercent){Log 'PASS' 'download percent reported in /status' $true}
 else{Log 'INFO' 'percent not captured (download too fast to poll)'}
-Shot 'update-downloading-or-restarting\'
+Shot 'update-downloading-or-restarting'
 # Old process should exit and a new helper (updated exe) take over.
 $deadline=(Get-Date).AddSeconds(90); $back=$false
 while((Get-Date)-lt $deadline){
