@@ -15,7 +15,7 @@ import (
 )
 
 // version is stamped by the release workflow (-ldflags -X main.version).
-var version = "1.3.25"
+var version = "1.3.26"
 
 const (
 	apiVersion = 1
@@ -29,7 +29,7 @@ var capabilities = []string{
 	"manifest", "chunked-upload", "resumable-upload", "duplicate-detection",
 	"range-download", "stream-preview", "image-thumbnails", "video-thumbnails-phone", "ops", "ops-batch", "trash",
 	"trash-restore", "config", "logs", "status", "discovery-udp",
-	"all-file-types", "mtime-preserve", "sleep-prevention", "local-page",
+	"all-file-types", "mtime-preserve", "sleep-prevention", "local-page", "native-window", "firewall-status",
 	// Present in code but disabled/unconfigured in V1:
 	"github-update-check", "helper-self-update",
 }

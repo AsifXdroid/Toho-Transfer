@@ -6,15 +6,37 @@ Double-click / run the single executable:
   `chmod +x TohoTransfer-Laptop`)
 - Windows: `dist/TohoTransfer-Laptop.exe` (or the installer)
 
-It starts the helper quietly and opens the Toho Transfer page in your
-browser: "Laptop ready", big pairing code `XXXX-XXXX` (only until paired),
-folder + Open folder, Stop. Closing the page keeps it running; opening
-the app again just shows the page again (never a second helper).
-`-quiet` runs without opening the page (autostart after login).
-Page is loopback-only `127.0.0.1:47823` — never on the network, no
-firewall rule needed. Phone API: HTTPS 47821 + UDP 47822, token auth.
-Firewall (phone reach): allow `47821/tcp` + `47822/udp` if ufw is on.
-`run-linux.sh` remains only as a fallback.
+It starts the helper and opens the full Toho Transfer app window
+(native window, not a browser): sidebar Home/Settings, laptop name,
+ready/paired status, big pairing code when unpaired, folder, and only
+the cards that need attention (firewall, update). Closing the window
+keeps it running quietly; opening the app again shows the window
+(never a second helper). `-quiet` starts hidden (autostart after
+login). The loopback page `127.0.0.1:47823` remains only as a fallback
+if no window can open. Phone API: HTTPS 47821 + UDP 47822, token auth.
+
+## Windows restrictions — plain status
+- Background/autostart: installer adds HKCU Run `-quiet`; helper runs
+  after login with tray icon, no window. Settings shows whether
+  autostart is on. Closing the window hides it; Stop is in Settings.
+- Firewall: phone needs inbound TCP 47821 + UDP 47822 (local subnet,
+  program-scoped). Home shows a Firewall card only when blocked or
+  unchecked, with one "Allow in firewall" button (one Windows
+  permission prompt). Linux: button copies the ufw command to run.
+- SmartScreen: the exe is unsigned, so first run may show "Windows
+  protected your PC" — More info -> Run anyway. Signing needs a paid
+  code-signing certificate; not done yet.
+- Antivirus: unsigned + self-update + firewall rule can look
+  suspicious to some AV. If quarantined, allow/restore Toho Transfer
+  in the AV app, then reopen it. SHA256SUMS on the release verifies
+  the download.
+- Sleep/power: helper asks Windows to stay awake only during active
+  transfers; laptop sleep still pauses transfers until it wakes.
+- Tray: click opens the app window; right-click Open / folder /
+  update / Exit.
+- Single instance: second launch shows the running window.
+- Update: one Update button downloads, verifies SHA256SUMS, swaps the
+  running exe (rename + .bak rollback), restarts; pairing untouched.
 
 ## Binaries (`dist/`)
 - `TohoTransfer-Laptop` — Linux amd64 app executable (Asif's test today)

@@ -191,7 +191,7 @@ func trayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		switch uint32(lParam) {
 		case wmLButtonUp:
 			if trayServer != nil {
-				go platformShowWindow(trayServer)
+				go platformShowUI()
 			}
 		case wmRButtonUp:
 			showTrayMenu(hwnd)
@@ -217,7 +217,7 @@ func showTrayMenu(hwnd uintptr) {
 	}
 	defer procDestroyMenu.Call(menu)
 	procAppendMenuW.Call(menu, mfString, idShowCode,
-		uintptr(unsafe.Pointer(utf16("Show Toho Transfer"))))
+		uintptr(unsafe.Pointer(utf16("Open Toho Transfer"))))
 	procAppendMenuW.Call(menu, mfString, idOpenFolder,
 		uintptr(unsafe.Pointer(utf16("Open transfer folder"))))
 	updateLabel := "Check for updates"
@@ -230,7 +230,7 @@ func showTrayMenu(hwnd uintptr) {
 		uintptr(unsafe.Pointer(utf16(updateLabel))))
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(menu, mfString, idExit,
-		uintptr(unsafe.Pointer(utf16("Quit Toho Transfer"))))
+		uintptr(unsafe.Pointer(utf16("Exit Toho Transfer"))))
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 	procSetForegroundWindow.Call(hwnd)
@@ -240,7 +240,7 @@ func showTrayMenu(hwnd uintptr) {
 	switch cmd {
 	case idShowCode:
 		if trayServer != nil {
-			go platformShowWindow(trayServer)
+			go platformShowUI()
 		}
 	case idUpdate:
 		if trayServer != nil {

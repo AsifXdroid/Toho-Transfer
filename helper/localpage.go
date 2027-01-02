@@ -42,7 +42,7 @@ func (s *Server) localStatus() map[string]any {
 		"name": name, "root": s.root, "devices": devices,
 		"update":         s.updateSnapshot().payload(),
 		"deviceNames":    deviceNames,
-		"pairingEnabled": enabled && code != "", "health": s.healthChecks(),
+		"pairingEnabled": enabled && code != "",
 	}
 	if enabled && code != "" {
 		st["code"] = formatCode(code)
@@ -71,6 +71,15 @@ func (s *Server) localHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "toho-transfer-helper")
+	})
+	// Second launch / shortcut asks the running helper to show its
+	// app window. Loopback only; showing a window is harmless.
+	mux.HandleFunc("GET /show", func(w http.ResponseWriter, r *http.Request) {
+		if platformShowUI() {
+			writeJSON(w, 200, map[string]any{"ok": true})
+		} else {
+			writeJSON(w, 200, map[string]any{"ok": false})
+		}
 	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.localStatus())
@@ -313,4 +322,21 @@ $("open").onclick=()=>act("/open-folder");
 $("quit").onclick=async()=>{await act("/quit");
 document.querySelector("main").innerHTML="<h1>Toho Transfer stopped</h1><p class='note'>Open the Toho Transfer app again when you need it.</p>";};
 </script></body></html>`
+}
+
+// requestShowWindow: second launch -> running helper shows its window;
+// falls back to the local page if the window cannot open.
+func requestShowWindow(port int) {
+	client := &http.Client{Timeout: 900 * time.Millisecond}
+	resp, err := client.Get(localPageURL(port) + "show")
+	if err == nil {
+		defer resp.Body.Close()
+		var body struct {
+			OK bool `json:"ok"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&body) == nil && body.OK {
+			return
+		}
+	}
+	platformOpenBrowser(localPageURL(port))
 }

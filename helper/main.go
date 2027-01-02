@@ -140,7 +140,6 @@ func (s *Server) serveDiscovery(ctx context.Context) {
 		}
 		if isDiscoveryRequest(buf[:n]) {
 			_, _ = conn.WriteToUDP(s.discoveryReply(), remote)
-			markPhoneSeen()
 			s.notifyUnpairedPhone()
 		}
 	}
@@ -183,12 +182,11 @@ func main() {
 		os.Exit(1)
 	}
 	if *showPairing || *showCode {
-		// Shortcut / second launch: if a helper is already running, just
-		// open its local page (code inside) — never a second helper.
-		// If none is running, fall through and start one; it opens the
-		// page itself. No .sh, no terminal needed either way.
+		// Shortcut / second launch: if a helper is already running, show
+		// its app window — never a second helper. If none is running,
+		// fall through and start one; it opens the window itself.
 		if localPageRunning(*localPort) {
-			openLocalPage(srv, *localPort)
+			requestShowWindow(*localPort)
 			return
 		}
 	}
@@ -207,8 +205,8 @@ func main() {
 	// quietly — show its code/status instead of failing or duplicating.
 	listener, err := net.Listen("tcp", net.JoinHostPort(*addrFlag, fmt.Sprint(srv.port)))
 	if err != nil {
-		// Already running: opening the app again just shows its page.
-		openLocalPage(srv, *localPort)
+		// Already running (single instance): show its window.
+		requestShowWindow(*localPort)
 		return
 	}
 
@@ -232,10 +230,14 @@ func main() {
 	// opens it in the browser; -quiet (autostart) stays silent, and the
 	// tray/shortcut/second launch reopens it.
 	srv.serveLocalPage(ctx, *localPort)
-	go srv.autoCheckUpdate() // non-blocking; result on page/tray
-	if !*quietFlag {
-		// Windows: real app window, no terminal/browser. Elsewhere: local page.
-		if !platformShowWindow(srv) && !platformOpenBrowser(localPageURL(*localPort)) {
+	go srv.autoCheckUpdate() // non-blocking; result in window/tray
+	srv.refreshFirewall()
+	// Full app window (not a browser). -quiet (autostart after login)
+	// starts hidden in the background; tray/shortcut/second launch
+	// shows it. Browser page is only a fallback if no window opens.
+	if !platformStartUI(srv, !*quietFlag) && !*quietFlag {
+		srv.logf("app window unavailable; opening local page fallback")
+		if !platformOpenBrowser(localPageURL(*localPort)) {
 			fmt.Printf("Open this page to see the pairing code: %s\n", localPageURL(*localPort))
 		}
 	}
