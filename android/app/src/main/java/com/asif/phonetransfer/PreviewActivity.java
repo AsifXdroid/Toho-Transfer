@@ -1030,6 +1030,16 @@ public final class PreviewActivity extends Activity {
                                 Toast.LENGTH_LONG).show();
                     }));
         }
+        actions.add(new Ui.SheetAction("Share",
+                "WhatsApp or another app — not saved to gallery",
+                Icons.Kind.SHARE, false, () -> {
+                    HelperClient.RemoteFile f = new HelperClient.RemoteFile();
+                    f.path = currentPath();
+                    f.name = currentName();
+                    f.size = index < sizes.length ? sizes[index] : -1;
+                    ShareFiles.share(this, prefs, host, port,
+                            java.util.Collections.singletonList(f));
+                }));
         actions.add(new Ui.SheetAction("Save to phone", null,
                 Icons.Kind.DOWNLOAD, false,
                 this::saveCurrent));

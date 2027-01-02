@@ -7,7 +7,6 @@ import (
 	"image"
 	_ "image/png"
 	"sync"
-	"syscall"
 	"unsafe"
 )
 
