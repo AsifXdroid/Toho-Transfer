@@ -289,14 +289,14 @@ $("pairedNote").textContent=paired?
 "Paired: "+(st.deviceNames||[]).join(", ")+". Showing a code does not disconnect it — it keeps working until you tap Forget paired phone, or it disconnects in the app.":
 "Tap Pair a phone and type the code in the app. Only once — after that the phone connects by itself.";}
 async function poll(){try{const r=await fetch("/status");if(r.ok){st=await r.json();render();if(st.update){upd=st.update;renderUpdate();}}}catch(e){}}
-setInterval(poll,3000);render();renderUpdate();
+setInterval(poll,3000);render();
 $("copy").onclick=async()=>{try{await navigator.clipboard.writeText(st.code||"");
 $("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy code",1500);}catch(e){}};
 async function act(p){await fetch(p,{method:"POST",headers:{"X-Toho-Token":token}});}
 async function pairAct(p){try{const r=await fetch(p,{method:"POST",headers:{"X-Toho-Token":token}});
 if(r.ok){st=await r.json();render();}}catch(e){}}
 $("pair").onclick=()=>pairAct("/pair");
-let upd=st.update||{};
+let upd=st.update||{};renderUpdate();
 function renderUpdate(){const b=$("update");
 if(upd.applying){b.disabled=true;b.textContent="Updating…";
 $("updateNote").textContent="Downloading update… Toho Transfer will restart by itself. Pairing and files stay as they are.";return;}

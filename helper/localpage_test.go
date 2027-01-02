@@ -157,3 +157,23 @@ func TestPairingPersistsAcrossHelperRestart(t *testing.T) {
 		t.Fatal("helper identity must survive restart")
 	}
 }
+
+// Regression v1.3.27: renderUpdate() ran before `let upd` (TDZ
+// ReferenceError) killing the whole script — every button dead.
+func TestLocalPageScriptOrder(t *testing.T) {
+	srv := newTestEnv(t).srv
+	srv.localToken = "test-token"
+	rec := localReq(srv, "GET", "/", "127.0.0.1:5000", "127.0.0.1:47823", "")
+	body := rec.Body.String()
+	if strings.Contains(body, "render();renderUpdate();") {
+		t.Fatal("renderUpdate() called before let upd — script would die (TDZ)")
+	}
+	if !strings.Contains(body, "let upd=st.update||{};renderUpdate();") {
+		t.Fatal("upd must be declared before first renderUpdate() call")
+	}
+	for _, id := range []string{`$("pair").onclick`, `$("forget").onclick`, `$("open").onclick`, `$("quit").onclick`, `$("update").onclick`} {
+		if !strings.Contains(body, id) {
+			t.Fatalf("missing handler %s", id)
+		}
+	}
+}

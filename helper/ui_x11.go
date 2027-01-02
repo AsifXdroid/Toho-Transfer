@@ -57,19 +57,50 @@ func platformUIRefresh() {
 func platformShowUI() bool {
 	uiMuX.Lock()
 	ok := uiConnX != nil
+	srv := uiServerX
 	uiShownX = true
 	uiMuX.Unlock()
 	if ok {
 		platformUIRefresh()
+		return true
 	}
-	return ok
+	// Autostart may have run before DISPLAY/XWayland existed (Hyprland
+	// login race): retry starting the native window now, in the
+	// second-launch environment, instead of falling back to browser.
+	if srv != nil {
+		return platformStartUI(srv, true)
+	}
+	return false
+}
+
+// displayCandidates: DISPLAY first; on Wayland (Hyprland) with no
+// DISPLAY exported to this process, probe XWayland sockets X0..X9.
+func displayCandidates() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(d string) {
+		if d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	add(os.Getenv("DISPLAY"))
+	if os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") == "" {
+		for i := 0; i < 10; i++ {
+			if _, err := os.Stat(fmt.Sprintf("/tmp/.X11-unix/X%d", i)); err == nil {
+				add(fmt.Sprintf(":%d", i))
+			}
+		}
+	}
+	return out
 }
 
 func platformStartUI(s *Server, show bool) bool {
-	if os.Getenv("DISPLAY") == "" {
+	uiServerX = s
+	if len(displayCandidates()) == 0 {
+		s.logf("app window: no DISPLAY and no XWayland socket found")
 		return false
 	}
-	uiServerX = s
 	uiShownX = show
 	ready := make(chan bool, 1)
 	go x11Loop(ready)
@@ -94,7 +125,33 @@ func (c *x11Conn) send(data []byte) {
 func pad4(n int) int { return (4 - n%4) % 4 }
 
 func x11Connect() (*x11Conn, error) {
-	display := os.Getenv("DISPLAY")
+	var lastErr error
+	for _, display := range displayCandidates() {
+		// Try matched cookie, then no auth (XWayland often needs
+		// none), then every cookie in the file (stale entries).
+		auths := xauthCookies(display)
+		auths = append(auths, authPair{})
+		for _, a := range auths {
+			c, err := x11Dial(display, a.name, a.data)
+			if err == nil {
+				os.Setenv("DISPLAY", display)
+				return c, nil
+			}
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no X11 display candidate")
+	}
+	return nil, lastErr
+}
+
+type authPair struct {
+	name string
+	data []byte
+}
+
+func x11Dial(display, authName string, authData []byte) (*x11Conn, error) {
 	// :0, :0.0, host:0 — unix socket for local, TCP otherwise.
 	num := 0
 	host := ""
@@ -117,8 +174,7 @@ func x11Connect() (*x11Conn, error) {
 		return nil, err
 	}
 	c := &x11Conn{conn: conn, r: bufio.NewReader(conn)}
-	// Auth cookie from ~/.Xauthority (MIT-MAGIC-COOKIE-1).
-	name, data := xauthCookie(display)
+	name, data := authName, authData
 	req := make([]byte, 12)
 	req[0] = 'l' // little-endian
 	binary.LittleEndian.PutUint16(req[2:], 11)
@@ -178,48 +234,73 @@ func readFull(r *bufio.Reader, b []byte) (int, error) {
 	return n, nil
 }
 
-func xauthCookie(display string) (string, []byte) {
-	path := os.Getenv("XAUTHORITY")
-	if path == "" {
-		home, _ := os.UserHomeDir()
-		path = filepath.Join(home, ".Xauthority")
+func xauthCookies(display string) []authPair {
+	paths := []string{os.Getenv("XAUTHORITY")}
+	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt != "" {
+		if m, _ := filepath.Glob(filepath.Join(rt, ".mutter-Xwaylandauth.*")); len(m) > 0 {
+			paths = append(paths, m...)
+		}
+		if m, _ := filepath.Glob(filepath.Join(rt, "xauth_*")); len(m) > 0 {
+			paths = append(paths, m...)
+		}
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", nil
+	home, _ := os.UserHomeDir()
+	paths = append(paths, filepath.Join(home, ".Xauthority"))
+	// Display number to match, e.g. :0 -> "0".
+	num := ""
+	if i := strings.LastIndex(display, ":"); i >= 0 {
+		num = display[i+1:]
+		if j := strings.Index(num, "."); j >= 0 {
+			num = num[:j]
+		}
 	}
-	// Entries: family(2) addrLen(2) addr numLen(2) num nameLen(2) name
-	// dataLen(2) data — all big-endian.
-	for len(data) >= 2 {
-		next := func() ([]byte, bool) {
+	var matched, others []authPair
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		data := raw
+		// Entries: family(2) addrLen(2) addr numLen(2) num nameLen(2) name
+		// dataLen(2) data — all big-endian.
+		for len(data) >= 2 {
+			next := func() ([]byte, bool) {
+				if len(data) < 2 {
+					return nil, false
+				}
+				n := int(binary.BigEndian.Uint16(data))
+				data = data[2:]
+				if len(data) < n {
+					return nil, false
+				}
+				b := data[:n]
+				data = data[n:]
+				return b, true
+			}
 			if len(data) < 2 {
-				return nil, false
+				break
 			}
-			n := int(binary.BigEndian.Uint16(data))
-			data = data[2:]
-			if len(data) < n {
-				return nil, false
+			data = data[2:]  // family
+			_, ok1 := next() // address
+			number, ok2 := next()
+			name, ok3 := next()
+			cookie, ok4 := next()
+			if !(ok1 && ok2 && ok3 && ok4) {
+				break
 			}
-			b := data[:n]
-			data = data[n:]
-			return b, true
-		}
-		if len(data) < 2 {
-			break
-		}
-		data = data[2:]  // family
-		_, ok1 := next() // address
-		_, ok2 := next() // number
-		name, ok3 := next()
-		cookie, ok4 := next()
-		if !(ok1 && ok2 && ok3 && ok4) {
-			break
-		}
-		if string(name) == "MIT-MAGIC-COOKIE-1" {
-			return string(name), cookie
+			if string(name) == "MIT-MAGIC-COOKIE-1" {
+				if string(number) == num {
+					matched = append(matched, authPair{string(name), cookie})
+				} else {
+					others = append(others, authPair{string(name), cookie})
+				}
+			}
 		}
 	}
-	return "", nil
+	return append(matched, others...)
 }
 
 func (c *x11Conn) internAtom(name string) uint32 {
