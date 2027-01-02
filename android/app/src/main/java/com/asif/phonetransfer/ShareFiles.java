@@ -56,7 +56,7 @@ final class ShareFiles {
                     shareClient.abortAll();
                     return;
                 }
-                main.postDelayed(this, 300);
+                MAIN.postDelayed(this, 300);
             }
         };
         MAIN.postDelayed(watcher, 300);
