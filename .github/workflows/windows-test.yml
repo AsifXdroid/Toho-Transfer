@@ -1,0 +1,84 @@
+name: Windows app test (screenshots)
+
+# Test branch only. Builds the native-window EXE on a real Windows
+# runner, launches it, clicks through every page/button, and uploads
+# a numbered screenshot before+after every click.
+# Does NOT publish a release and does NOT touch main.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - windows-app-test
+    paths:
+      - 'helper/**'
+      - '.github/workflows/windows-test.yml'
+      - '.github/scripts/windows-ui-test.ps1'
+      - '.github/scripts/windows-update-test.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-ui:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Vet, test, build EXE
+        shell: pwsh
+        working-directory: helper
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.version=1.3.26" -o ../dist/TohoTransfer-Laptop.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item ../dist/TohoTransfer-Laptop.exe | Format-List Name, Length
+
+      - name: Click through app, screenshot every step
+        shell: pwsh
+        run: .github/scripts/windows-ui-test.ps1 -ExePath "$PWD/dist/TohoTransfer-Laptop.exe" -OutDir "$PWD/windows-test-output"
+
+      - name: Upload screenshots + logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toho-windows-screenshots-${{ github.run_number }}
+          path: windows-test-output/**
+          if-no-files-found: warn
+
+  windows-update:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: Build EXE stamped as old version (triggers update card)
+        shell: pwsh
+        working-directory: helper
+        run: |
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          go build -trimpath -ldflags "-s -w -X main.version=1.3.24" -o ../dist/TohoTransfer-Laptop.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Update card click-through with screenshots
+        shell: pwsh
+        run: .github/scripts/windows-update-test.ps1 -ExePath "$PWD/dist/TohoTransfer-Laptop.exe" -OutDir "$PWD/windows-update-output"
+      - name: Upload update screenshots + logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: toho-windows-update-screenshots-${{ github.run_number }}
+          path: windows-update-output/**
+          if-no-files-found: warn
