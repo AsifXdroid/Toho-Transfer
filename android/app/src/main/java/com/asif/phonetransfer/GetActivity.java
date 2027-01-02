@@ -881,8 +881,8 @@ public final class GetActivity extends Activity implements TransferService.UiLis
                                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 // Share beside Save, selection mode only (Asif):
                 // normal screen stays clean, no extra pill/badge.
-                LinearLayout share = Ui.iconPill(this, Icons.Kind.SHARE);
-                share.setMinimumWidth(Ui.dp(this, 56));
+                // Drawn share icon + "Share" label, clear tappable.
+                LinearLayout share = Ui.topPill(this, Icons.Kind.SHARE, "Share", true);
                 share.setMinimumHeight(Ui.dp(this, 56));
                 share.setContentDescription("Share selected files");
                 LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(
