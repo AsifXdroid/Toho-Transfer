@@ -160,6 +160,9 @@ func main() {
 		restartFlag = flag.Bool("restart-after-update", false, "internal: wait for old helper to exit, then start")
 	)
 	flag.Parse()
+	if !*versionFlag {
+		platformHideOwnConsole() // double-click: app window only, no terminal
+	}
 	if *restartFlag {
 		// Self-update restart: old helper still holds the ports.
 		// Wait (max 30s) until they free, then start normally.

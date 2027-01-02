@@ -1,6 +1,6 @@
 name: Release
 
-# Version tag (v1.3.16) or manual run builds:
+# Version tag (v1.3.26) or manual run builds:
 #   TohoTransfer-<tag>.apk, TohoTransfer-Laptop.exe,
 #   TohoTransfer-Laptop (Linux), TohoTransfer-Laptop-x86_64.AppImage
 # and attaches them to the GitHub Release for that tag.
@@ -25,9 +25,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version tag, e.g. v1.3.16 (must match android/app/build.gradle versionName)'
+        description: 'Version tag, e.g. v1.3.26 (must match android/app/build.gradle versionName)'
         required: true
-        default: 'v1.3.16'
+        default: 'v1.3.26'
       publish:
         description: 'Attach assets to the GitHub Release for this tag'
         type: boolean

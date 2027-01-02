@@ -80,17 +80,62 @@ for($i=0;$i -lt 30;$i++){
 if($avail){Log 'PASS' "update card triggered: latest=$latest" $true}else{Log 'FAIL' 'update never became available (auto-check)' $true}
 [WinU]::SetForegroundWindow($hwnd)|Out-Null; Start-Sleep -Milliseconds 800
 Shot 'home-update-card-ready'
-# Update button y depends on whether the firewall card is above it.
-$fw=& netsh advfirewall firewall show rule name='Toho Transfer TCP' 2>&1 | Out-String
-$uy = if($fw -match 'Rule Name'){286}else{523}
-Log 'INFO' "firewall rule present=$($fw -match 'Rule Name'); clicking Update at client(840,$uy)"
-Shot 'before-click-update'
-$p=New-Object WinU+POINT; $p.X=840; $p.Y=$uy
-[WinU]::ClientToScreen($hwnd,[ref]$p)|Out-Null
-[WinU]::SetCursorPos($p.X,$p.Y)|Out-Null; Start-Sleep -Milliseconds 250
-[WinU]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 120
-[WinU]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
-Log 'CLICK' "update at client(840,$uy) screen($($p.X),$($p.Y))"
+# Find the white Update pill by pixels (right column, solid white run),
+# not guessed coordinates: window size/DPI/firewall card shift it, and a
+# guessed click missed the button in run 53291724608 (no applying state,
+# no error, version unchanged).
+function Find-UpdateButton {
+  Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
+  $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height
+  $g=[System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
+  $g.Dispose()
+  $x0=[int]($b.Width*0.55); $y0=[int]($b.Height*0.30); $y1=[int]($b.Height*0.92)
+  $best=$null
+  for($y=$y0;$y -lt $y1;$y+=2){
+    $run=0; $runStart=0
+    for($x=$x0;$x -lt $b.Width;$x+=2){
+      $c=$bmp.GetPixel($x,$y)
+      if($c.R -gt 240 -and $c.G -gt 240 -and $c.B -gt 240){
+        if($run -eq 0){$runStart=$x}; $run+=2
+        if($run -ge 60 -and ($null -eq $best -or $y -gt $best.Y)){
+          $best=@{X=[int]($runStart+$run/2); Y=$y}
+        }
+      } else { $run=0 }
+    }
+  }
+  $bmp.Dispose()
+  return $best
+}
+function Click-Update {
+  $btn=Find-UpdateButton
+  if($null -eq $btn){ Log 'FAIL' 'Update pill not found by pixel search' $true; return $false }
+  Log 'INFO' "Update pill found at screen($($btn.X),$($btn.Y))"
+  Shot 'before-click-update'
+  [WinU]::SetCursorPos($btn.X,$btn.Y)|Out-Null; Start-Sleep -Milliseconds 250
+  [WinU]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 120
+  [WinU]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
+  Log 'CLICK' "update at screen($($btn.X),$($btn.Y))"
+  return $true
+}
+[void](Click-Update)
+# Confirm the click landed: applying=true, an error, or old process exit.
+# If none within 12s the click missed; scan and click once more.
+$landed=$false
+for($i=0;$i -lt 6 -and -not $landed;$i++){
+  Start-Sleep -Seconds 2
+  if($proc.HasExited){$landed=$true;break}
+  try{
+    $st=Invoke-RestMethod 'http://127.0.0.1:47823/status' -TimeoutSec 3
+    if($st.update.applying -or $st.update.applyError){$landed=$true}
+  }catch{ $landed=$true }
+}
+if(-not $landed){
+  Log 'INFO' 'first Update click did not land (no applying/error); retrying'
+  [WinU]::SetForegroundWindow($hwnd)|Out-Null; Start-Sleep -Milliseconds 800
+  [void](Click-Update)
+}
 Start-Sleep -Seconds 5; Shot 'update-downloading-or-restarting'
 # Old process should exit and a new helper (updated exe) take over.
 $deadline=(Get-Date).AddSeconds(90); $back=$false

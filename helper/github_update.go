@@ -273,7 +273,7 @@ func fetchText(url string) ([]byte, error) {
 
 // applySelfUpdate downloads, verifies, swaps, restarts. On any error
 // the running helper is untouched and the caller shows the fallback.
-func (s *Server) applySelfUpdate() error {
+func (s *Server) applySelfUpdate() (err error) {
 	s.updateMu.Lock()
 	if s.update.Applying {
 		s.updateMu.Unlock()
@@ -285,7 +285,14 @@ func (s *Server) applySelfUpdate() error {
 	defer func() {
 		s.updateMu.Lock()
 		s.update.Applying = false
+		if err != nil {
+			// Always surface why, on the card/status — never silent.
+			s.update.ApplyError = err.Error()
+		}
 		s.updateMu.Unlock()
+		if err != nil {
+			s.logf("self-update failed: %v", err)
+		}
 	}()
 
 	info := s.updateSnapshot()
@@ -298,7 +305,8 @@ func (s *Server) applySelfUpdate() error {
 	if info.SumsURL == "" {
 		return fmt.Errorf("release has no SHA256SUMS; refusing unverified update")
 	}
-	sums, err := fetchText(info.SumsURL)
+	var sums []byte
+	sums, err = fetchText(info.SumsURL)
 	if err != nil {
 		return fmt.Errorf("could not download SHA256SUMS: %w", err)
 	}
@@ -312,7 +320,7 @@ func (s *Server) applySelfUpdate() error {
 	}
 	dir := filepath.Dir(exe)
 	tmp := filepath.Join(dir, ".toho-update-"+randomHex(4)+".tmp")
-	if err := downloadTo(info.DownloadURL, tmp); err != nil {
+	if err = downloadTo(info.DownloadURL, tmp); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("download failed: %w", err)
 	}
@@ -322,12 +330,12 @@ func (s *Server) applySelfUpdate() error {
 	}
 	_ = os.Chmod(tmp, 0o755)
 	// Swap only the binary. Config, pairing, cert: stable data dir.
-	if err := applyUpdate(exe, tmp, expected); err != nil {
+	if err = applyUpdate(exe, tmp, expected); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("could not replace the helper file (%v). Move Toho Transfer to a folder you can write to, or download the update and replace it yourself", err)
 	}
 	s.logf("updated helper binary to %s; restarting (pairing/config untouched)", info.Latest)
-	if err := restartAfterUpdate(exe); err != nil {
+	if err = restartAfterUpdate(exe); err != nil {
 		return fmt.Errorf("updated, but restart failed (%v). Close and open Toho Transfer again", err)
 	}
 	if s.requestQuit != nil {
@@ -341,7 +349,9 @@ func (s *Server) applySelfUpdate() error {
 func spawnRestartedHelper(exe string) error {
 	args := []string{"-restart-after-update"}
 	for _, a := range os.Args[1:] {
-		if a != "-restart-after-update" && a != "-show-code" && a != "-show-pairing-code" {
+		// Drop -quiet too: after an update the window should show,
+		// so the user sees the new version instead of silence.
+		if a != "-restart-after-update" && a != "-show-code" && a != "-show-pairing-code" && a != "-quiet" {
 			args = append(args, a)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 )
 
 // Binary swap used by GitHub self-update (github_update.go).
@@ -35,10 +36,12 @@ func applyUpdate(currentPath, newPath, expectedHex string) error {
 	}
 	backup := currentPath + ".bak"
 	_ = os.Remove(backup)
-	if err := os.Rename(currentPath, backup); err != nil {
+	// Windows/antivirus can briefly lock the running exe or the fresh
+	// download; retry the renames for a few seconds before giving up.
+	if err := renameRetry(currentPath, backup); err != nil {
 		return err
 	}
-	if err := os.Rename(newPath, currentPath); err != nil {
+	if err := renameRetry(newPath, currentPath); err != nil {
 		// Roll back: restore the previous binary.
 		_ = os.Rename(backup, currentPath)
 		return err
@@ -65,4 +68,15 @@ func (s *Server) checkForUpdate() error {
 		return errUpdateUnconfigured
 	}
 	return errors.New("self-update channel configured but not implemented in V1 build")
+}
+
+func renameRetry(from, to string) error {
+	var err error
+	for i := 0; i < 20; i++ {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return err
 }
