@@ -117,3 +117,42 @@ func TestCheckUpdatePicksAsset(t *testing.T) {
 		t.Fatal("snapshot must carry auto-check result for page/tray")
 	}
 }
+
+// Progress bar state: stage/% in payload, plain words, failure persists.
+func TestUpdateProgressState(t *testing.T) {
+	e := newTestEnv(t)
+	srv := e.srv
+	srv.setUpdateProgress("downloading", 42, 420, 1000)
+	p := srv.updateSnapshot().payload()
+	if p["stage"] != "downloading" || p["percent"] != 42 ||
+		p["downloaded"] != int64(420) || p["total"] != int64(1000) {
+		t.Fatalf("payload progress: %v", p)
+	}
+	if got := updateStageWords(srv.updateSnapshot()); got != "Downloading update… 42%" {
+		t.Fatal(got)
+	}
+	// Re-check must not wipe the bar mid-update.
+	srv.update.Applying = true
+	srv.setUpdateInfo(updateInfo{Current: version, Available: true, Latest: "9.0.0"})
+	if s := srv.updateSnapshot(); s.Stage != "downloading" || s.Percent != 42 || !s.Applying {
+		t.Fatalf("progress wiped by re-check: %+v", s)
+	}
+	for stage, want := range map[string]string{
+		"verifying":  "Checking the download… 100%",
+		"installing": "Installing update… 100%",
+		"restarting": "Restarting Toho Transfer… 100%",
+	} {
+		srv.setUpdateProgress(stage, 100, 1000, 1000)
+		if got := updateStageWords(srv.updateSnapshot()); got != want {
+			t.Fatalf("%s: %q", stage, got)
+		}
+	}
+	srv.setUpdateProgress("failed", 42, 420, 1000)
+	if got := updateStageWords(srv.updateSnapshot()); !strings.Contains(got, "42%") {
+		t.Fatal(got)
+	}
+	if html := srv.localPageHTML(); !strings.Contains(html, "updateBar") ||
+		!strings.Contains(html, "stageWords") {
+		t.Fatal("browser fallback must render the progress bar")
+	}
+}

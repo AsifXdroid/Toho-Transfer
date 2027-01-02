@@ -227,6 +227,30 @@ func (s *Server) uiUpdate() {
 	ui.setMessage("Updated. Toho Transfer is restarting — pairing and files stay as they are.")
 }
 
+// updateStageWords: plain stage + % for the progress bar (Asif:
+// download percentage + install stage, visible until restart/retry).
+func updateStageWords(u updateInfo) string {
+	switch u.Stage {
+	case "downloading":
+		if u.Percent >= 0 {
+			return fmt.Sprintf("Downloading update… %d%%", u.Percent)
+		}
+		return "Downloading update…"
+	case "verifying":
+		return "Checking the download… 100%"
+	case "installing":
+		return "Installing update… 100%"
+	case "restarting":
+		return "Restarting Toho Transfer… 100%"
+	case "failed":
+		if u.Percent > 0 {
+			return fmt.Sprintf("Stopped at %d%% — tap Try update again.", u.Percent)
+		}
+		return "Stopped — tap Try update again."
+	}
+	return "Updating…"
+}
+
 func plainUpdateError(err error) string {
 	m := err.Error()
 	switch {

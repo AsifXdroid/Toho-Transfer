@@ -17,7 +17,7 @@ public final class Icons {
     public enum Kind {
         UPLOAD, DOWNLOAD, CHEVRON_RIGHT, CHEVRON_LEFT, CHEVRON_DOWN, CHEVRON_UP,
         CHECK, PAUSE, PLAY, FOLDER, FILE, IMAGE, VIDEO, PLUS, MORE, SEARCH, TRASH, LOGO,
-        GEAR, REFRESH, EXPAND
+        GEAR, REFRESH, EXPAND, SHARE
     }
 
     private Icons() {}
@@ -227,6 +227,14 @@ public final class Icons {
                     c.drawPath(path(15, 4, 20, 4, 20, 9), stroke);
                     c.drawPath(path(20, 15, 20, 20, 15, 20), stroke);
                     c.drawPath(path(9, 20, 4, 20, 4, 15), stroke);
+                    break;
+                case SHARE:
+                    // Three linked dots, drawn (share to another app).
+                    c.drawPath(path(8.2f, 10.8f, 15.8f, 6.2f), stroke);
+                    c.drawPath(path(8.2f, 13.2f, 15.8f, 17.8f), stroke);
+                    c.drawCircle(6, 12, 2.6f, stroke);
+                    c.drawCircle(18, 5, 2.6f, stroke);
+                    c.drawCircle(18, 19, 2.6f, stroke);
                     break;
                 case TRASH:
                     c.drawPath(path(4.5f, 6.5f, 19.5f, 6.5f), stroke);

@@ -377,17 +377,45 @@ func (f *frame) renderHome(snap uiSnapshot, x, y, w float64) float64 {
 		f.button("firewall", label, rightX+28, rightY+ch-68, false)
 		rightY += ch + 18
 	}
-	if snap.update.Available {
+	if snap.update.Available || snap.update.Applying || snap.update.Stage == "failed" {
 		rw := w - (rightX - x)
-		f.card(rightX, rightY, rw, 180)
-		f.text("semibold", 20, rightX+28, rightY+40, colWhite, "Update ready — "+snap.update.Latest)
-		f.bullet(rightX+28, rightY+70, rw-56, "Pairing and files stay as they are.")
-		label := "Update"
-		if snap.upBusy || snap.update.Applying {
-			label = "Updating…"
+		busy := snap.upBusy || snap.update.Applying
+		ch := 180.0
+		if busy || snap.update.Stage == "failed" {
+			ch = 216
 		}
-		f.button("update", label, rightX+28, rightY+180-68, true)
-		rightY += 180 + 18
+		f.card(rightX, rightY, rw, ch)
+		title := "Update ready — " + snap.update.Latest
+		if snap.update.Stage == "failed" && !busy {
+			title = "Update did not finish"
+		}
+		f.text("semibold", 20, rightX+28, rightY+40, colWhite, title)
+		f.bullet(rightX+28, rightY+70, rw-56, "Pairing and files stay as they are.")
+		if busy || snap.update.Stage == "failed" {
+			stage := updateStageWords(snap.update)
+			f.text("regular", 15, rightX+28, rightY+112, colWhite, stage)
+			// Progress bar: track + green fill, % already in stage words.
+			bx, by, bw := rightX+28, rightY+126, rw-56
+			f.roundedRect(f.s(bx), f.s(by), f.s(bw), f.s(6), f.s(3), colBorder, colBorder, 0)
+			pct := snap.update.Percent
+			if pct < 0 {
+				pct = 0
+			}
+			if pct > 100 {
+				pct = 100
+			}
+			if pct > 0 {
+				f.roundedRect(f.s(bx), f.s(by), f.s(bw*float64(pct)/100), f.s(6), f.s(3), colGreen, colGreen, 0)
+			}
+		}
+		label := "Update"
+		if busy {
+			label = "Updating…"
+		} else if snap.update.Stage == "failed" {
+			label = "Try update again"
+		}
+		f.button("update", label, rightX+28, rightY+ch-68, true)
+		rightY += ch + 18
 	}
 	if twoCol && rightY == y {
 		// Nothing needs attention: quiet status bullets, no empty cards.

@@ -1422,7 +1422,8 @@ public final class Ui {
 
         private DownloadProgress(Activity a, String title) {
             dialog = bottomDialog(a);
-            dialog.setCancelable(false);
+            dialog.setCancelable(true); // back = cancel this step only
+            dialog.setOnCancelListener(d -> { cancelled = true; line.setText("Cancelling…"); });
             LinearLayout shell = sheetShell(a);
             addFull(shell, title(a, title, 22));
             pct = text(a, "0%", 44, TEXT, W_SEMIBOLD);
@@ -1465,6 +1466,9 @@ public final class Ui {
                         "%.1f MB downloaded", done / 1048576.0));
             }
         }
+
+        /** Main thread: stage words under the bar (share prep). */
+        public void setStage(String s) { line.setText(s); }
 
         public void dismiss() {
             try { dialog.dismiss(); } catch (Throwable ignored) {}

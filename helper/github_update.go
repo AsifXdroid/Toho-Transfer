@@ -54,6 +54,10 @@ type updateInfo struct {
 	Message     string
 	Applying    bool
 	ApplyError  string
+	Stage       string // downloading|verifying|installing|restarting|failed|""
+	Percent     int    // download 0-100, -1 unknown
+	Downloaded  int64
+	Total       int64
 	Checked     bool
 }
 
@@ -181,10 +185,27 @@ func (s *Server) checkUpdate() updateInfo {
 
 func (s *Server) setUpdateInfo(info updateInfo) {
 	s.updateMu.Lock()
-	applying := s.update.Applying
+	// Progress survives a re-check: the bar never disappears mid-update.
+	applying, stage, pct := s.update.Applying, s.update.Stage, s.update.Percent
+	dl, tot, applyErr := s.update.Downloaded, s.update.Total, s.update.ApplyError
 	s.update = info
-	s.update.Applying = applying
+	s.update.Applying, s.update.Stage, s.update.Percent = applying, stage, pct
+	s.update.Downloaded, s.update.Total, s.update.ApplyError = dl, tot, applyErr
 	s.updateMu.Unlock()
+}
+
+// setUpdateProgress records the visible stage/% and refreshes the
+// native window (browser fallback polls /status). Persistent until
+// restart or retry: failure keeps stage=failed + the error.
+func (s *Server) setUpdateProgress(stage string, percent int, downloaded, total int64) {
+	s.updateMu.Lock()
+	changed := s.update.Stage != stage || s.update.Percent != percent
+	s.update.Stage, s.update.Percent = stage, percent
+	s.update.Downloaded, s.update.Total = downloaded, total
+	s.updateMu.Unlock()
+	if changed {
+		platformUIRefresh()
+	}
 }
 
 func (s *Server) updateSnapshot() updateInfo {
@@ -210,6 +231,8 @@ func (info updateInfo) payload() map[string]any {
 		"updateAvailable": info.Available, "message": info.Message,
 		"releaseUrl": info.ReleaseURL, "downloadUrl": info.DownloadURL,
 		"applying": info.Applying, "applyError": info.ApplyError,
+		"stage": info.Stage, "percent": info.Percent,
+		"downloaded": info.Downloaded, "total": info.Total,
 		"checked": info.Checked,
 	}
 }
@@ -225,7 +248,9 @@ func parseSHA256SUMS(data []byte, name string) string {
 	return ""
 }
 
-func downloadTo(url, dest string) error {
+func downloadTo(url, dest string) error { return downloadToProgress(url, dest, nil) }
+
+func downloadToProgress(url, dest string, onProgress func(done, total int64)) error {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -245,12 +270,35 @@ func downloadTo(url, dest string) error {
 		return err
 	}
 	h := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 512<<20))
+	total := resp.ContentLength
+	var done int64
+	src := io.LimitReader(resp.Body, 512<<20)
+	if onProgress != nil {
+		onProgress(0, total)
+		src = &progressReader{r: src, onRead: func(n int) {
+			done += int64(n)
+			onProgress(done, total)
+		}}
+	}
+	_, copyErr := io.Copy(io.MultiWriter(f, h), src)
 	closeErr := f.Close()
 	if copyErr != nil {
 		return copyErr
 	}
 	return closeErr
+}
+
+type progressReader struct {
+	r      io.Reader
+	onRead func(n int)
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 && p.onRead != nil {
+		p.onRead(n)
+	}
+	return n, err
 }
 
 func fetchText(url string) ([]byte, error) {
@@ -281,15 +329,21 @@ func (s *Server) applySelfUpdate() (err error) {
 	}
 	s.update.Applying = true
 	s.update.ApplyError = ""
+	s.update.Stage, s.update.Percent = "downloading", -1
+	s.update.Downloaded, s.update.Total = 0, 0
 	s.updateMu.Unlock()
+	platformUIRefresh()
 	defer func() {
 		s.updateMu.Lock()
 		s.update.Applying = false
 		if err != nil {
 			// Always surface why, on the card/status — never silent.
+			// Stage stays failed (bar + retry visible) until retry.
 			s.update.ApplyError = err.Error()
+			s.update.Stage = "failed"
 		}
 		s.updateMu.Unlock()
+		platformUIRefresh()
 		if err != nil {
 			s.logf("self-update failed: %v", err)
 		}
@@ -320,21 +374,34 @@ func (s *Server) applySelfUpdate() (err error) {
 	}
 	dir := filepath.Dir(exe)
 	tmp := filepath.Join(dir, ".toho-update-"+randomHex(4)+".tmp")
-	if err = downloadTo(info.DownloadURL, tmp); err != nil {
+	s.setUpdateProgress("downloading", -1, 0, 0)
+	if err = downloadToProgress(info.DownloadURL, tmp, func(done, total int64) {
+		pct := -1
+		if total > 0 {
+			pct = int(done * 100 / total)
+			if pct > 100 {
+				pct = 100
+			}
+		}
+		s.setUpdateProgress("downloading", pct, done, total)
+	}); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("download failed: %w", err)
 	}
+	s.setUpdateProgress("verifying", 100, s.updateSnapshot().Downloaded, s.updateSnapshot().Total)
 	if !verifyChecksum(tmp, expected) {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("downloaded file did not match SHA256SUMS; nothing was changed")
 	}
 	_ = os.Chmod(tmp, 0o755)
 	// Swap only the binary. Config, pairing, cert: stable data dir.
+	s.setUpdateProgress("installing", 100, s.updateSnapshot().Downloaded, s.updateSnapshot().Total)
 	if err = applyUpdate(exe, tmp, expected); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("could not replace the helper file (%v). Move Toho Transfer to a folder you can write to, or download the update and replace it yourself", err)
 	}
 	s.logf("updated helper binary to %s; restarting (pairing/config untouched)", info.Latest)
+	s.setUpdateProgress("restarting", 100, s.updateSnapshot().Downloaded, s.updateSnapshot().Total)
 	if err = restartAfterUpdate(exe); err != nil {
 		return fmt.Errorf("updated, but restart failed (%v). Close and open Toho Transfer again", err)
 	}

@@ -136,7 +136,30 @@ if(-not $landed){
   [WinU]::SetForegroundWindow($hwnd)|Out-Null; Start-Sleep -Milliseconds 800
   [void](Click-Update)
 }
-Start-Sleep -Seconds 5; Shot 'update-downloading-or-restarting'
+# Progress bar proof: poll fast, log every stage/percent seen,
+# screenshot each stage change (download % -> verify -> install).
+$seenStages=@{}; $sawPercent=$false; $pollEnd=(Get-Date).AddSeconds(60)
+while((Get-Date)-lt $pollEnd -and -not $proc.HasExited){
+  try{
+    $st=Invoke-RestMethod 'http://127.0.0.1:47823/status' -TimeoutSec 2
+    $stage=[string]$st.update.stage; $pct=$st.update.percent
+    if($stage){
+      if($null -ne $pct -and $pct -ge 0){$sawPercent=$true}
+      if(-not $seenStages.ContainsKey($stage)){
+        $seenStages[$stage]=$true
+        Log 'INFO' "update progress stage=$stage percent=$pct downloaded=$($st.update.downloaded) total=$($st.update.total)"
+        Shot ("update-progress-"+$stage)
+      }
+    }
+    if($stage -eq 'restarting'){break}
+  }catch{}
+  Start-Sleep -Milliseconds 200
+}
+if($seenStages.Count -gt 0){Log 'PASS' "update progress stages seen: $($seenStages.Keys -join ',')" $true}
+else{Log 'FAIL' 'no update progress stage reported in /status' $true}
+if($sawPercent){Log 'PASS' 'download percent reported in /status' $true}
+else{Log 'INFO' 'percent not captured (download too fast to poll)'}
+Shot 'update-downloading-or-restarting'
 # Old process should exit and a new helper (updated exe) take over.
 $deadline=(Get-Date).AddSeconds(90); $back=$false
 while((Get-Date)-lt $deadline){

@@ -282,7 +282,8 @@ button:disabled{opacity:.45;cursor:default}
 <div class="row"><button class="primary" id="open">Open folder</button>
 <button class="stop" id="quit">Stop Toho Transfer</button></div>
 <div class="row"><button class="ghost" id="update">Check for updates</button></div>
-<p class="paired" id="updateNote"></p></div>
+<div id="updateBarWrap" style="display:none;margin-top:14px"><div style="height:6px;border-radius:999px;background:#2a2a2a;overflow:hidden"><div id="updateBar" style="height:100%;width:0%;background:#4ADE80;border-radius:999px;transition:width .3s"></div></div></div>
+<p class="paired" id="updateNote" style="margin-top:12px"></p></div>
 <p class="note">Keep this laptop on and connected to the same Wi-Fi, phone hotspot, or USB tethering. You can close this page — Toho Transfer keeps running quietly. Open the app again any time to see this page.</p>
 </main><div class="ver">v` + version + `</div><script>
 const token="` + s.localToken + `";let st=` + string(statusJSON) + `;
@@ -299,7 +300,7 @@ $("pairedNote").textContent=paired?
 "Paired: "+(st.deviceNames||[]).join(", ")+". Showing a code does not disconnect it — it keeps working until you tap Forget paired phone, or it disconnects in the app.":
 "Tap Pair a phone and type the code in the app. Only once — after that the phone connects by itself.";}
 async function poll(){try{const r=await fetch("/status");if(r.ok){st=await r.json();render();if(st.update){upd=st.update;renderUpdate();}}}catch(e){}}
-setInterval(poll,3000);render();
+setInterval(poll,1000);render(); // 1s: update % stays live
 $("copy").onclick=async()=>{try{await navigator.clipboard.writeText(st.code||"");
 $("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy code",1500);}catch(e){}};
 async function act(p){await fetch(p,{method:"POST",headers:{"X-Toho-Token":token}});}
@@ -307,10 +308,22 @@ async function pairAct(p){try{const r=await fetch(p,{method:"POST",headers:{"X-T
 if(r.ok){st=await r.json();render();}}catch(e){}}
 $("pair").onclick=()=>pairAct("/pair");
 let upd=st.update||{};renderUpdate();
+function stageWords(){const p=(upd.percent>=0?upd.percent:0);
+if(upd.stage==="downloading")return upd.percent>=0?("Downloading update… "+p+"%"):"Downloading update…";
+if(upd.stage==="verifying")return "Checking the download… 100%";
+if(upd.stage==="installing")return "Installing update… 100%";
+if(upd.stage==="restarting")return "Restarting Toho Transfer… 100%";
+if(upd.stage==="failed")return p>0?("Stopped at "+p+"% — tap Try update again."):"Stopped — tap Try update again.";
+return "Updating…";}
 function renderUpdate(){const b=$("update");
+const showBar=upd.applying||upd.stage==="failed";
+$("updateBarWrap").style.display=showBar?"":"none";
+if(showBar)$("updateBar").style.width=Math.max(0,Math.min(100,upd.percent||0))+"%";
 if(upd.applying){b.disabled=true;b.textContent="Updating…";
-$("updateNote").textContent="Downloading update… Toho Transfer will restart by itself. Pairing and files stay as they are.";return;}
+$("updateNote").textContent=stageWords()+" Pairing and files stay as they are.";return;}
 b.disabled=false;
+if(upd.stage==="failed"){b.textContent="Try update again";b.className="primary";
+$("updateNote").textContent=stageWords()+(upd.applyError?" "+upd.applyError:"");return;}
 if(upd.updateAvailable){b.textContent="Update to "+upd.latest;b.className="primary";}
 else{b.textContent="Check for updates";b.className="ghost";}
 let t=upd.message||"";
