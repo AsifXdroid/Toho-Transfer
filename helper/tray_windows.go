@@ -191,7 +191,7 @@ func trayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		switch uint32(lParam) {
 		case wmLButtonUp:
 			if trayServer != nil {
-				go openLocalPage(trayServer, localPagePort)
+				go platformShowWindow(trayServer)
 			}
 		case wmRButtonUp:
 			showTrayMenu(hwnd)
@@ -217,7 +217,7 @@ func showTrayMenu(hwnd uintptr) {
 	}
 	defer procDestroyMenu.Call(menu)
 	procAppendMenuW.Call(menu, mfString, idShowCode,
-		uintptr(unsafe.Pointer(utf16("Show pairing code"))))
+		uintptr(unsafe.Pointer(utf16("Show Toho Transfer"))))
 	procAppendMenuW.Call(menu, mfString, idOpenFolder,
 		uintptr(unsafe.Pointer(utf16("Open transfer folder"))))
 	updateLabel := "Check for updates"
@@ -230,7 +230,7 @@ func showTrayMenu(hwnd uintptr) {
 		uintptr(unsafe.Pointer(utf16(updateLabel))))
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(menu, mfString, idExit,
-		uintptr(unsafe.Pointer(utf16("Exit Toho Transfer"))))
+		uintptr(unsafe.Pointer(utf16("Quit Toho Transfer"))))
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 	procSetForegroundWindow.Call(hwnd)
@@ -240,7 +240,7 @@ func showTrayMenu(hwnd uintptr) {
 	switch cmd {
 	case idShowCode:
 		if trayServer != nil {
-			go openLocalPage(trayServer, localPagePort)
+			go platformShowWindow(trayServer)
 		}
 	case idUpdate:
 		if trayServer != nil {
@@ -300,7 +300,7 @@ func platformStartTray(s *Server) {
 		nid.uFlags = nifMessage | nifIcon | nifTip
 		nid.uCallbackMessage = wmTrayCallback
 		nid.hIcon = icon
-		copyUTF16(nid.szTip[:], "Toho Transfer — click for pairing code")
+		copyUTF16(nid.szTip[:], "Toho Transfer — click to open")
 		procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 
 		var m msg

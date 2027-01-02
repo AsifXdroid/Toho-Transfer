@@ -42,7 +42,7 @@ func (s *Server) localStatus() map[string]any {
 		"name": name, "root": s.root, "devices": devices,
 		"update":         s.updateSnapshot().payload(),
 		"deviceNames":    deviceNames,
-		"pairingEnabled": enabled && code != "",
+		"pairingEnabled": enabled && code != "", "health": s.healthChecks(),
 	}
 	if enabled && code != "" {
 		st["code"] = formatCode(code)

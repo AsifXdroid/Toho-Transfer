@@ -140,6 +140,7 @@ func (s *Server) serveDiscovery(ctx context.Context) {
 		}
 		if isDiscoveryRequest(buf[:n]) {
 			_, _ = conn.WriteToUDP(s.discoveryReply(), remote)
+			markPhoneSeen()
 			s.notifyUnpairedPhone()
 		}
 	}
@@ -233,7 +234,8 @@ func main() {
 	srv.serveLocalPage(ctx, *localPort)
 	go srv.autoCheckUpdate() // non-blocking; result on page/tray
 	if !*quietFlag {
-		if !platformOpenBrowser(localPageURL(*localPort)) {
+		// Windows: real app window, no terminal/browser. Elsewhere: local page.
+		if !platformShowWindow(srv) && !platformOpenBrowser(localPageURL(*localPort)) {
 			fmt.Printf("Open this page to see the pairing code: %s\n", localPageURL(*localPort))
 		}
 	}
